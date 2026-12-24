@@ -128,7 +128,7 @@ function lean(sim: Sim, q: Place, g: GoodId): number {
 /** Crates a day that places beyond a centre need brought in, leaving out the one asking. */
 export function through(sim: Sim, p: Place, g: GoodId, not: string): number {
   const key = `${p.id}|${g}|${not}`;
-  let n = sim.flow(key);
+  let n = sim.steady.get(key);
   if (n !== undefined) return n;
   n = 0;
   for (const q of serves(sim, p.id, not)) {
@@ -136,16 +136,20 @@ export function through(sim: Sim, p: Place, g: GoodId, not: string): number {
     const short = ((d.uses[g] ?? 0) * useMul(q, g) - (d.makes[g] ?? 0)) * q.size;
     if (short > 0) n += short * lean(sim, q, g);
   }
-  sim.flowCache.set(key, n);
+  sim.steady.set(key, n);
   return n;
 }
 
 /** Crates of one good a centre aims to keep: some shelf for everything, and most of it for what moves most. */
 export function shareOf(sim: Sim, p: Place, g: GoodId): number {
+  const key = `=${p.id}|${g}`;
+  let n = sim.steady.get(key);
+  if (n !== undefined) return n;
   const h = holds(sim, p);
-  if (!h.includes(g)) return 0;
-  const all = h.reduce((n, k) => n + through(sim, p, k, ''), 0);
-  return Math.floor(capacity(p) * (all ? 0.3 / h.length + (0.7 * through(sim, p, g, '')) / all : 1 / h.length));
+  const all = h.reduce((a, k) => a + through(sim, p, k, ''), 0);
+  n = h.includes(g) ? Math.floor(capacity(p) * (all ? 0.3 / h.length + (0.7 * through(sim, p, g, '')) / all : 1 / h.length)) : 0;
+  sim.steady.set(key, n);
+  return n;
 }
 /**
  * Crates that stops beyond a centre are short of right now. Each centre on the way passes the order on, less what it

@@ -151,6 +151,13 @@ function joined(sim: Sim, a: string, b: string, closedToo: boolean): string[] | 
 }
 /** Says in plain words why a robot has no way between two places. */
 export function whyNoRoute(sim: Sim, kit: Kit, a: string, b: string): string {
+  // Asked again and again by orders that wait for a route. The answer only changes with the lanes.
+  const key = `${kit.type}${a}>${b}`;
+  let t = sim.whyCache.get(key);
+  if (t === undefined) sim.whyCache.set(key, (t = noRoute(sim, kit, a, b)));
+  return t;
+}
+function noRoute(sim: Sim, kit: Kit, a: string, b: string): string {
   const na = sim.nameOf(a);
   const nb = sim.nameOf(b);
   if (!joined(sim, a, b, false)) {

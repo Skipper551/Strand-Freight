@@ -47,8 +47,11 @@ export class Sim {
   version = 0;
   trailVersion = 0;
   pathCache = new Map<string, number>();
+  whyCache = new Map<string, string>();
   /** crates a day beyond each centre, good for one tick */
   flowCache = new Map<string, number>();
+  /** What centres pass on in a day. It only changes with the economy, every ten minutes, or when links do. */
+  steady = new Map<string, number>();
   flowAt = -1;
   linkCache = new Map<string, string[]>();
   serveCache = new Map<string, Place[]>();
@@ -71,7 +74,8 @@ export class Sim {
     this.terrain = terrain ?? generateTerrain(s.seed, s.layout ?? 1);
     this.rng = new Rng(s.rng);
     s.wild ??= newWild(s.seed, this.terrain, s.places[0], this.min);
-    rainGrid(s.wild.fronts, this.min, this.rain);
+    // Rain moves on every five minutes, so a loaded game picks up from the last of those and not from this minute.
+    rainGrid(s.wild.fronts, Math.floor(this.min / 5) * 5, this.rain);
     muleField(this, this.mule);
     this.refresh();
     this.recount();
@@ -123,6 +127,7 @@ export class Sim {
     this._nodes = null;
     this._lanes.clear();
     this.pathCache.clear();
+    this.whyCache.clear();
     this.links();
     for (const k of [...this._geo.keys()]) if (!this.s.lanes.some((l) => l.id === k)) this._geo.delete(k);
     this.road.fill(0);
@@ -199,6 +204,7 @@ export class Sim {
     muleField(this, this.mule);
     this._graph = null;
     this.pathCache.clear();
+    this.whyCache.clear();
     this.version++;
   }
 
@@ -214,7 +220,9 @@ export class Sim {
   }
 
   /** Recounts goods on their way in and promised out. */
+  private countAt = -1;
   recount() {
+    this.countAt = this.s.tick;
     this.incoming.clear();
     this.reserved.clear();
     const add = (m: Map<string, Stock>, n: string, g: GoodId, q: number) => {
@@ -236,10 +244,13 @@ export class Sim {
       for (const i of t.cargo) add(this.incoming, to, i.good, i.qty);
     }
   }
+  // Counted afresh the first time anyone asks in a tick, so a loaded game sees just what the saved one saw.
   due(node: string, g: GoodId) {
+    if (this.countAt !== this.s.tick) this.recount();
     return this.incoming.get(node)?.[g] ?? 0;
   }
   held(node: string, g: GoodId) {
+    if (this.countAt !== this.s.tick) this.recount();
     return this.reserved.get(node)?.[g] ?? 0;
   }
 
@@ -318,6 +329,7 @@ export class Sim {
   /** Forgets which places a centre serves. Call after changing standing orders. */
   links() {
     this.serveCache.clear();
+    this.steady.clear();
     this.flowCache.clear();
     this.linkCache.clear();
     this.holdCache.clear();
@@ -349,14 +361,14 @@ export class Sim {
       if (m % 5 === 0) {
         rainGrid(s.wild.fronts, m, this.rain);
         this.weatherVersion++;
-        this.recount();
-        autoDispatch(this);
       }
+      autoDispatch(this);
       if (m % 10 === 0) {
         wildTick(this, 10);
         eventsTick(this);
         buildTick(this, 10);
         economyTick(this, 10);
+        this.steady.clear();
       }
       if (m % 60 === 0) {
         // Trails fade slowly when nobody walks them.

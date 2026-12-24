@@ -84,3 +84,9 @@ Newest last. Each entry is a call made without asking, and why.
 46. **The robot drawing is done here** and not in stage 6, because the robot panel was being rebuilt anyway. It shows
     the load by weight and goods, the battery in ten cells, and worn legs. A robot has one condition figure, so which
     leg shows wear first comes from its id.
+47. **All sound is made in the browser.** Wind grows with height, rain is heard where it falls, a hum marks BT areas,
+    and one long soft note plays now and then. Music has its own switch. Everything goes quiet when the tab is hidden.
+48. **When the last place joins,** light runs over the whole network and a card sums up the game so far. It pauses
+    nothing. From then on places keep growing, with a ceiling that rises by a twentieth of their size a day.
+49. **Three robots get their orders each game minute,** where it was twelve every five. The longest pauses in a late
+    game came from those moments. Late games now take about a third of the time they did in the slowest region.

@@ -30,7 +30,7 @@ function loop(now: number) {
     view.frame(now, dt, alpha);
     if (now - ui > 220) {
       ui = now;
-      watch();
+      watch(view);
       game.poke();
     }
   } catch (e) {

@@ -397,6 +397,10 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .types button { padding: 0 12px; height: 28px; white-space: nowrap; }
 .tray.note { display: flex; align-items: center; gap: 24px; max-width: 900px; }
 .tray.note h2 { flex: 1; }
+.tray.fin { max-width: 720px; padding: 22px 28px 24px; border-top-color: var(--gold); animation: rise 1.4s 1.2s both; }
+.tray.fin h2 { font-size: var(--t5); line-height: 34px; font-weight: 300; }
+.tray.fin > p { color: var(--dim); max-width: 600px; margin: 6px 0 16px; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 .tray.build { display: grid; grid-template-columns: auto 1fr 32px; gap: 24px; max-width: 1180px; }
 .tools { display: grid; grid-template-columns: repeat(7, 86px); gap: 4px; }
 .tool { position: relative; height: 124px; padding: 10px 2px 8px; display: grid; justify-items: center; align-content: space-between; text-align: center; border: 1px solid transparent; }

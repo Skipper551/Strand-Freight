@@ -15,8 +15,9 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
   35). Its playtest is done together with the new interface.
 - Interface rebuild, asked for by the user: done (decisions 41 to 46). docs/interface.md is the proposal it follows.
   Panels are in src/ui, one file each. The frame is src/ui/app.tsx, and src/game.ts decides what is open.
-- Playtest of stage 5 and the new interface: next.
-- Stage 6: the robot drawing is in. Sound, celebration of the last city and polish are left.
+- Playtest of stage 5 and the new interface: running.
+- Stage 6: robot drawing, sound, music, the light when places join and the card for the last one are in (decisions 46 to
+  49). Left: fixes from the playtest, then a playtest of this stage.
 - Stage 7 (a bot plays the network while you watch), asked for by the user: last.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 

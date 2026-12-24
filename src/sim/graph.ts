@@ -29,7 +29,7 @@ export interface Edge {
   ia: number;
   ib: number;
   /** cost cache by type, direction and load end */
-  cost: Map<string, Cost>;
+  cost: (Cost | undefined)[];
   at: number;
 }
 export interface Attach {
@@ -199,7 +199,7 @@ export function buildGraph(sim: Sim): Graph {
       if (p.v === q.v || p.i === q.i) {
         if (p.v === q.v) continue;
       }
-      const e: Edge = { lane: l.id, a: p.v, b: q.v, ia: p.i, ib: q.i, cost: new Map(), at: -1e9 };
+      const e: Edge = { lane: l.id, a: p.v, b: q.v, ia: p.i, ib: q.i, cost: [], at: -1e9 };
       verts.get(p.v)!.edges.push(e);
       verts.get(q.v)!.edges.push(e);
     }
@@ -246,19 +246,14 @@ const CACHE_MIN = 90;
 function edgeCost(sim: Sim, e: Edge, from: string, type: RobotType, load: number): Cost {
   const now = sim.min;
   if (now - e.at > CACHE_MIN || now < e.at) {
-    e.cost.clear();
+    e.cost.length = 0;
     e.at = now;
   }
   const fwd = e.a === from;
-  const get = (l: 0 | 1) => {
-    const k = `${type}${fwd ? 1 : 0}${l}`;
-    let c = e.cost.get(k);
-    if (!c) e.cost.set(k, (c = spanCost(sim, e.lane, fwd ? e.ia : e.ib, fwd ? e.ib : e.ia, type, l)));
-    return c;
-  };
-  const a = get(0);
+  const k = (type === 'light' ? 0 : type === 'heavy' ? 4 : 8) + (fwd ? 2 : 0);
+  const a = (e.cost[k] ??= spanCost(sim, e.lane, fwd ? e.ia : e.ib, fwd ? e.ib : e.ia, type, 0));
   if (load <= 0.001 || a.block) return a;
-  const b = get(1);
+  const b = (e.cost[k + 1] ??= spanCost(sim, e.lane, fwd ? e.ia : e.ib, fwd ? e.ib : e.ia, type, 1));
   if (b.block) return b;
   return {
     t: a.t + (b.t - a.t) * load,

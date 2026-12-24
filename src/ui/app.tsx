@@ -4,7 +4,7 @@ import { flows } from '../sim/flow';
 import { GOODS, type GoodId } from '../sim/goods';
 import { isFree } from '../sim/robots';
 import { wake } from './audio';
-import { clock, Close, num, Row, useGame } from './bits';
+import { clock, Close, Figs, Key, num, Row, useGame } from './bits';
 import { CentrePanel } from './centre';
 import { coach } from './coach';
 import { Fleet, FleetFoot } from './fleet';
@@ -41,11 +41,12 @@ export function App() {
       <Dock />
       {g.tab && <Drawer />}
       <Signals />
-      {!t && <Inspector />}
+      {!t && !g.finale && <Inspector />}
       {t === 'send' && <SendTray />}
       {t === 'lane' && <LaneTray />}
       {t === 'build' && <BuildTray />}
       {t === 'note' && <NoteTray />}
+      {!t && g.finale && <Finale />}
       <Base />
       {g.menu && <Menu />}
       {g.help && <Help />}
@@ -291,6 +292,34 @@ function Base() {
   );
 }
 
+/** The day the last place joins. The game goes on behind it. */
+function Finale() {
+  const g = game;
+  const s = g.sim.s;
+  const km = s.lanes.filter((l) => !l.retired).reduce((n, l) => n + (l.pts.length / 2 - 1) * l.step, 0) / 10;
+  const last = s.places.filter((p) => !p.dc).reduce((a, b) => ((s.milestones[b.key] ?? 0) >= (s.milestones[a.key] ?? 0) ? b : a));
+  return (
+    <section class="tray fin">
+      <h2>The region is one network</h2>
+      <p>
+        {last.name} was the last to join. Nobody out here is on their own any more. They will grow from now on, and each day they will ask for more than the day before.
+      </p>
+      <Figs
+        list={[
+          { v: String(g.sim.day), k: 'days' },
+          { v: num(s.stats.delivered), k: 'crates delivered' },
+          { v: num(s.robots.reduce((a, r) => a + r.odo, 0) / 10), k: 'km walked' },
+          { v: num(km), k: 'km of lanes' },
+          { v: String(s.robots.length), k: 'robots' },
+        ]}
+      />
+      <button class="go big" onClick={() => ((g.finale = false), g.poke())}>
+        Keep it running <Key k="Enter" />
+      </button>
+    </section>
+  );
+}
+
 // Menu and help ----------------------------------------------------------------------------------
 
 function Menu() {
@@ -312,6 +341,7 @@ function Menu() {
         <button onClick={() => g.save(false)}>Save now</button>
         <button onClick={() => ((g.help = true), (g.menu = false), g.poke())}>How it works</button>
         <button onClick={() => ((g.sound = !g.sound), wake(), g.savePrefs(), g.poke())}>Sound: {g.sound ? 'on' : 'off'}</button>
+        <button onClick={() => ((g.music = !g.music), g.savePrefs(), g.poke())}>Music: {g.music ? 'on' : 'off'}</button>
         <button onClick={() => (g.save(), (g.screen = 'title'), (g.menu = false), g.poke())}>Save and go to title</button>
         <p class="legal">Unofficial fan project, not affiliated with or endorsed by Kojima Productions or the rights holders.</p>
       </div>

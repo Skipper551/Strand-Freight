@@ -187,16 +187,18 @@ function openSites(sim: Sim) {
 
 const PRIO = { 1: 0.45, 2: 1, 3: 2.4 };
 
+const TURNS = 3;
 /** Gives work to free robots that belong to a group. */
 export function autoDispatch(sim: Sim) {
   const s = sim.s;
   if (!s.groups.length) return;
   const free = s.robots.filter((r) => r.group && isFree(r));
   if (!free.length) return;
-  // Take turns when there are many. Derived from the clock so replays match.
-  const cursor = Math.floor(sim.min / 5) * 12;
+  // A few each minute, taking turns, so that no moment has to do the thinking for a whole fleet. Derived from the
+  // clock so replays match.
+  const cursor = Math.floor(sim.min) * TURNS;
   const idle = new Set<string>();
-  for (let k = 0; k < Math.min(free.length, 12); k++) {
+  for (let k = 0; k < Math.min(free.length, TURNS); k++) {
     const r = free[(cursor + k) % free.length];
     // Robots of one kind standing together have the same choices, so one empty search speaks for all of them.
     const like = `${r.type}${r.at}${r.group}${+r.spare}${+r.cover}`;

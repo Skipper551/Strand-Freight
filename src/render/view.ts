@@ -37,8 +37,8 @@ export class View {
   private seenSim: unknown = null;
   private lastDyn = 0;
   private seenSky = '';
-  private rainPx = new Float32Array(N);
-  private btPx = new Float32Array(N);
+  rainPx = new Float32Array(N);
+  btPx = new Float32Array(N);
   private rainG = new Float32Array(GW * GH);
   private powerFade = 0;
   private lastTerrain = 0;
@@ -159,6 +159,63 @@ export class View {
     this.stroke();
     this.toolGhost();
     x.globalAlpha = 1;
+    this.waves();
+  }
+
+  private ripples: { x: number; y: number; t: number; all: boolean }[] = [];
+  /** Light that runs out over the network from a place that has just joined. */
+  wave(px: number, py: number, all: boolean) {
+    for (let i = 0; i < (all ? 4 : 1); i++) this.ripples.push({ x: px, y: py, t: this.time + i * 1.5, all });
+  }
+  private waves() {
+    if (!this.ripples.length) return;
+    const c = this.x;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.ripples = this.ripples.filter((w) => !still && this.time - w.t < (w.all ? 5 : 3));
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    for (const w of this.ripples) {
+      const age = this.time - w.t;
+      if (age < 0) continue;
+      const reach = w.all ? 460 : 110;
+      const life = w.all ? 5 : 3;
+      const front = reach * (1 - (1 - age / life) ** 1.7);
+      const fade = (1 - age / life) ** 0.8;
+      const band = w.all ? 46 : 22;
+      c.beginPath();
+      c.arc(this.sx(w.x), this.sy(w.y), front * game.cam.z, 0, 7);
+      c.strokeStyle = C.coolDim + 0.28 * fade + ')';
+      c.lineWidth = 1.5;
+      c.stroke();
+      const lines = [...game.sim.s.lanes.filter((l) => !l.retired).map((l) => l.pts), ...game.sim.s.rails.map((l) => l.pts)];
+      for (const [wide, a] of [[7, 0.22], [2.2, 0.85]]) {
+        for (let q = 0; q < 3; q++) {
+          // Three steps of brightness, strongest at the front.
+          c.beginPath();
+          for (const pts of lines)
+            for (let i = 0; i + 3 < pts.length; i += 2) {
+              const back = front - Math.hypot(pts[i] - w.x, pts[i + 1] - w.y);
+              if (back < (band * q) / 3 || back >= (band * (q + 1)) / 3) continue;
+              c.moveTo(this.sx(pts[i]), this.sy(pts[i + 1]));
+              c.lineTo(this.sx(pts[i + 2]), this.sy(pts[i + 3]));
+            }
+          c.strokeStyle = `rgba(255,226,176,${a * fade * (1 - q * 0.33)})`;
+          c.lineWidth = wide;
+          c.stroke();
+        }
+      }
+      for (const p of game.sim.s.places) {
+        const back = front - Math.hypot(p.x - w.x, p.y - w.y);
+        if (!p.joined || back < 0 || back > band * 1.6) continue;
+        const k = back / (band * 1.6);
+        c.beginPath();
+        c.arc(this.sx(p.x), this.sy(p.y), this.radius(p) * (1 + k * 2.6), 0, 7);
+        c.strokeStyle = `rgba(240,171,78,${0.8 * (1 - k) * fade})`;
+        c.lineWidth = 2;
+        c.stroke();
+      }
+    }
+    c.restore();
   }
 
   /** Spreads weather and BT areas over the map for the shader. */

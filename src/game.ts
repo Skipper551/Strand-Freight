@@ -104,6 +104,9 @@ class Game {
   help = false;
   menu = false;
   sound = true;
+  music = true;
+  /** The card for the day the last place joins. */
+  finale = false;
   cam = { x: W / 2, y: H / 2, z: 3 };
   camTo: { x: number; y: number; z?: number } | null = null;
   introAt = 0;
@@ -125,6 +128,7 @@ class Game {
     try {
       const p = JSON.parse(localStorage.getItem(PREFS) ?? '{}');
       this.sound = p.sound ?? true;
+      this.music = p.music ?? true;
     } catch {
       this.storageOk = false;
     }
@@ -132,7 +136,7 @@ class Game {
   }
   savePrefs() {
     try {
-      localStorage.setItem(PREFS, JSON.stringify({ sound: this.sound }));
+      localStorage.setItem(PREFS, JSON.stringify({ sound: this.sound, music: this.music }));
     } catch {
       this.storageOk = false;
     }
@@ -184,6 +188,7 @@ class Game {
     this.stroke = null;
     this.plan = null;
     this.menu = false;
+    this.finale = false;
     this.focusGroup = null;
     this.soDraft = null;
     this.picked.clear();
@@ -203,6 +208,23 @@ class Game {
   say(text: string, tone: 'info' | 'bad' | 'good' = 'info') {
     this.toast = { text, tone, at: performance.now() };
     if (tone === 'bad') sfx('deny');
+    this.poke();
+  }
+
+  /** The last place has joined: step back to see the whole network, and show what it took. */
+  celebrate() {
+    this.finale = true;
+    this.sel = null;
+    this.tab = null;
+    this.building = false;
+    if (this.speed > 1) this.speed = 1;
+    const on = this.sim.s.places;
+    const xs = on.map((q) => q.x);
+    const ys = on.map((q) => q.y);
+    const [w, h] = [Math.max(...xs) - Math.min(...xs) + 60, Math.max(...ys) - Math.min(...ys) + 60];
+    const z = Math.min((innerWidth - DOCK) / w, (innerHeight - 330) / h);
+    // The card covers the lower part of the screen, so the region sits above it.
+    this.camTo = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 + 120 / z, z };
     this.poke();
   }
 
@@ -738,7 +760,8 @@ class Game {
   }
   /** Steps back out of whatever is open, one thing at a time. */
   back() {
-    if (this.menu || this.help) this.menu = this.help = false;
+    if (this.finale) this.finale = false;
+    else if (this.menu || this.help) this.menu = this.help = false;
     else if (this.stroke && !this.rejoin && (this.stroke.ways.length || !this.draft)) return this.undoStroke();
     else if (this.draft) return this.closeDraft();
     else if (this.tool !== 'none') return this.cancelTool();
@@ -758,7 +781,8 @@ class Game {
   }
   /** The main button of whatever is open. */
   confirm() {
-    if (this.rejoin) this.takeDetour();
+    if (this.finale) (this.finale = false), this.poke();
+    else if (this.rejoin) this.takeDetour();
     else if (this.draft) this.send();
     else if (this.soDraft) this.confirmStanding();
     else if (this.tool === 'connect') this.cancelTool();

@@ -165,4 +165,12 @@ describe('trouble', () => {
     expect(sim.day).toBe(Math.floor(sim.min / DAY) + 1);
     expect(twin.s.wild).toEqual(sim.s.wild);
   });
+
+  test('a save made between two weather steps loads with the rain it had', () => {
+    const sim = newGame(7);
+    for (let i = 0; i < 200 * 60 * 10 && !sim.rain.some((v) => v > 0.1); i++) sim.step();
+    expect(sim.rain.some((v) => v > 0.1)).toBe(true);
+    for (let i = 0; i < 23; i++) sim.step();
+    expect(deserialize(serialize(sim)).rain).toEqual(sim.rain);
+  });
 });

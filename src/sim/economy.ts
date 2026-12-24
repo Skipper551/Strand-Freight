@@ -79,7 +79,8 @@ export function economyTick(sim: Sim, minutes: number) {
       p.stock[g] = have + output(p, g) * dt * room * (p.joined ? 1 : 0.6);
     }
     if (p.joined && minutes) {
-      const max = MAX_SIZE[p.kind] * (s.milestones.all ? 1.5 : 1);
+      // Once everyone is connected there is no ceiling to stop at: it rises by a twentieth each day.
+      const max = MAX_SIZE[p.kind] * (s.milestones.all ? 1.5 + (0.05 * (sim.min - s.milestones.all)) / 1440 : 1);
       const push = (p.sat - 0.58) / 0.42;
       const rate = push > 0 ? 0.13 * push * (0.35 + 0.65 * (p.trust / 100)) * Math.max(0, 1 - p.size / max) * 1.6 : 0.05 * push;
       p.size = Math.min(max, Math.max(0.7, p.size + p.size * rate * dt));
