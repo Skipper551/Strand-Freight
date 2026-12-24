@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { alerts } from '../src/sim/alerts';
+import { usage } from '../src/sim/economy';
+import { laneTrouble } from '../src/sim/explain';
+import { BROUGHT, daysLeft, flowOf, verdict } from '../src/sim/flow';
+import { newGame } from '../src/sim/sim';
+import { sectionOf, spansOf } from '../src/sim/section';
+import { addLane } from '../src/sim/commands';
+
+describe('one good across the network', () => {
+  it('adds up what connected places make and use', () => {
+    const sim = newGame(41);
+    for (const p of sim.s.places) p.joined = true;
+    const f = flowOf(sim, 'medicine');
+    expect(f.makers.length).toBeGreaterThan(0);
+    expect(f.users.length).toBeGreaterThan(0);
+    expect(f.made).toBeCloseTo(f.makers.reduce((n, m) => n + m.a, 0), 6);
+    expect(f.used).toBeCloseTo(f.users.reduce((n, u) => n + usage(u.p, 'medicine') * BROUGHT, 0), 6);
+    const have = f.users.reduce((n, u) => n + (u.p.stock.medicine ?? 0), 0);
+    expect(f.days).toBeCloseTo(have / f.used, 6);
+    // Whoever runs out first is listed first.
+    expect(f.users.map((u) => u.days)).toEqual([...f.users.map((u) => u.days)].sort((a, b) => a - b));
+  });
+  it('leaves out makers that are not connected, and says so', () => {
+    const sim = newGame(41);
+    const f = flowOf(sim, 'medicine');
+    expect(f.makers.every((m) => m.on === m.p.joined)).toBe(true);
+    expect(f.made).toBeCloseTo(f.makers.filter((m) => m.on).reduce((n, m) => n + m.a, 0), 6);
+    if (!f.makers.some((m) => m.on) && f.users.length) expect(verdict(sim, f).head).toMatch(/Nobody connected makes it/);
+  });
+  it('raises one signal for a good that runs out everywhere, with a way to look into it', () => {
+    const sim = newGame(41);
+    for (const p of sim.s.places) p.joined = true;
+    const users = flowOf(sim, 'medicine').users.map((u) => u.p);
+    for (const p of users) (p.stock.medicine = 0), (p.fill.medicine = 0.3);
+    expect(daysLeft(users[0], 'medicine')).toBe(0);
+    const about = alerts(sim).filter((a) => /medicine/i.test(a.text));
+    expect(about).toHaveLength(1);
+    expect(about[0].act).toMatchObject({ do: 'good', good: 'medicine' });
+    expect(about[0].refs).toHaveLength(users.length);
+  });
+});
+
+describe('a route from the side', () => {
+  it('covers the whole way and only ever drains the battery between stops', () => {
+    const sim = newGame(41);
+    const [a, b] = [sim.s.places[0], sim.s.places[1]];
+    const at = (p: typeof a) => ({ node: p.id, lane: null, x: p.x, y: p.y });
+    const l = addLane(sim, [a, b].map((p) => ({ x: p.x, y: p.y })), at(a), at(b));
+    const n = l.pts.length / 2 - 1;
+    const s = sectionOf(sim, { type: 'light', spare: false, cover: false }, spansOf(sim, [{ lane: l.id, a: 0, b: n }]), 0.5, 1e6);
+    expect(s.km).toBeCloseTo((n * l.step) / 10, 6);
+    expect(s.h.length).toBeGreaterThan(10);
+    expect(s.bat.every((v, i) => !i || v <= s.bat[i - 1] + 1e-9)).toBe(true);
+    // What it draws as blocked is what the lane check calls blocked.
+    expect(s.bands.some((q) => q.kind === 'block')).toBe(laneTrouble(sim, l)?.kind === 'block');
+  });
+});

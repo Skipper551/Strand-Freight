@@ -13,9 +13,10 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 - Stage 4 (timefall, wear, MULEs, BT areas, events): done and playtested.
 - Stage 5 (distribution centres): built and tested. Settlements now stand in distant clusters so centres pay (decision
   35). Its playtest is done together with the new interface.
-- Interface rebuild, asked for by the user: in progress. docs/interface.md is the proposal and its build plan, and
-  docs/interface-mock.css has the design values to copy.
-- Stage 6 (robot models, sound, polish): next.
+- Interface rebuild, asked for by the user: done (decisions 41 to 46). docs/interface.md is the proposal it follows.
+  Panels are in src/ui, one file each. The frame is src/ui/app.tsx, and src/game.ts decides what is open.
+- Playtest of stage 5 and the new interface: next.
+- Stage 6: the robot drawing is in. Sound, celebration of the last city and polish are left.
 - Stage 7 (a bot plays the network while you watch), asked for by the user: last.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 

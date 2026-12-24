@@ -21,10 +21,12 @@ export interface Good {
   /** how much timefall hurts it, 0..1 */
   rot: number;
   color: string;
+  /** named in the plural */
+  many: boolean;
 }
 
 const g = (id: GoodId, name: string, code: string, kg: number, fragile: number, rot: number, color: string): Good => ({
-  id, name, code, kg, fragile, rot, color,
+  id, name, code, kg, fragile, rot, color, many: /s$/.test(name),
 });
 
 export const GOODS: Record<GoodId, Good> = {

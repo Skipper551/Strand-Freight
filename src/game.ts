@@ -1,25 +1,32 @@
 import { FIRST, placeCentre } from './sim/centre';
 import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
-import { offLane } from './sim/alerts';
+import { alerts, offLane, type Act, type Alert } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
-import { addGroup, addLane, addStanding, buildAt, knows, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
+import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
 import { pack, planTrip, rankSources, type TripPlan } from './sim/dispatch';
-import { laneAccess, surveyLine, surveyLegs, type Survey } from './sim/explain';
+import { laneAccess, laneTrouble, surveyLine, surveyLegs, type Survey, type Trouble } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
-import { resample } from './sim/lanes';
+import { laneGeo, resample } from './sim/lanes';
 import { isFree } from './sim/robots';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from './sim/robotTypes';
-import { robotCost, RouteField, smoothRoute, type Pt } from './sim/route';
+import { sectionOf, spansOf, type Section } from './sim/section';
+import { robotCost, RouteField, routeThrough, smoothRoute, type Pt } from './sim/route';
 import { deserialize, serialize } from './sim/save';
 import { SITE_REACH } from './sim/graph';
 import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
-import type { Item, Robot, RobotType, Mods } from './sim/types';
+import type { Item, Lane, Order, Robot, RobotType, Mods } from './sim/types';
 import { sfx } from './ui/audio';
 
-export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp' | 'bt'; id: string } | null;
-export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'shelter' | 'road' | 'bridge' | 'rail' | 'dc';
-export type Tab = 'orders' | 'fleet' | 'routine' | 'build' | 'log';
+export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp' | 'bt' | 'good'; id: string } | null;
+export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'shelter' | 'road' | 'bridge' | 'rail' | 'dc' | 'connect' | 'target';
+export type Tab = 'orders' | 'fleet' | 'routine' | 'log';
+/** What the map puts forward. */
+export type Lens = 'routes' | 'power' | 'rain' | 'threat' | 'wear';
+/** Width of the dock, and what the other fixed parts take from the map. */
+export const DOCK = 60;
+const DRAWER = 344;
+const INSPECTOR = 372;
 
 export interface Draft {
   dst: string;
@@ -54,12 +61,28 @@ class Game {
   lastSpeed = 1;
   sel: Sel = null;
   tool: Tool = 'none';
-  tab: Tab = 'orders';
+  tab: Tab | null = null;
+  /** the building tools are out */
+  building = false;
+  lens: Lens = 'routes';
+  /** centre whose standing orders are being set by clicking places */
+  hub = '';
+  /** robot that will take the next place clicked */
+  sender = '';
+  /** where a change to a lane would rejoin it, when the game suggested one */
+  rejoin: Pt | null = null;
+  /** robot the view stays with */
+  follow = '';
+  /** which part of the fleet drawer is open */
+  fleetView: 'cells' | 'table' | 'yard' = 'cells';
+  /** standing order with its controls open */
+  openOrder = '';
   draft: Draft | null = null;
   plan: TripPlan | null = null;
   planSurvey: Survey | null = null;
   stroke: Stroke | null = null;
-  strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number } | null = null;
+  strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number; section: Section } | null = null;
+  planSection: Section | null = null;
   railInfo: RailPlan | null = null;
   /** hours ahead that the map shows timefall for */
   forecast = 0;
@@ -164,7 +187,12 @@ class Game {
     this.focusGroup = null;
     this.soDraft = null;
     this.picked.clear();
-    this.tab = 'orders';
+    this.tab = null;
+    this.building = false;
+    this.lens = 'routes';
+    this.forecast = 0;
+    this.follow = '';
+    this.openOrder = '';
     const h = sim.s.places[0];
     this.cam = { x: h.x + 16, y: h.y, z: 13 };
     this.camTo = null;
@@ -205,15 +233,191 @@ class Game {
     return this.acc;
   }
 
+  // What is open, and the part of the map it leaves free ------------------------------------------
+
+  private list: Alert[] = [];
+  private listAt = -1;
+  /** Things that need attention. Worked out once per moment, however many panels ask. */
+  alerts(): Alert[] {
+    const at = this.sim.s.tick + this.sim.version * 1e7;
+    if (at !== this.listAt) (this.listAt = at), (this.list = alerts(this.sim));
+    return this.list;
+  }
+  tray(): 'send' | 'lane' | 'build' | 'note' | null {
+    if (this.draft) return 'send';
+    if (this.tool === 'draw' || this.tool === 'edit') return 'lane';
+    if (this.tool === 'connect' || this.tool === 'target') return 'note';
+    return this.building || this.tool !== 'none' ? 'build' : null;
+  }
+  toggleTab(t: Tab) {
+    this.tab = this.tab === t ? null : t;
+    if (this.tab && innerWidth < 1360 && this.tray()) (this.draft = null), (this.building = false), this.cancelTool();
+    if (this.tab !== 'routine') this.soDraft = null;
+    else if (!this.sim.s.standing.length && standingOpen(this.sim)) return this.openStanding();
+    this.poke();
+  }
+  private makeRoom() {
+    if (innerWidth < 1360) this.tab = null;
+  }
+  toggleBuild() {
+    const on = this.building || (this.tray() === 'build');
+    this.draft = null;
+    this.sel = null;
+    this.cancelTool();
+    this.building = !on;
+    if (!on) this.makeRoom();
+    this.poke();
+  }
+  /** The part of the screen that nothing covers. */
+  free() {
+    const t = this.tray();
+    return {
+      x0: DOCK + (this.tab ? DRAWER : 0),
+      y0: 48,
+      x1: innerWidth - (this.sel && !t ? INSPECTOR : 0),
+      y1: innerHeight - 40 - (t === 'send' || t === 'lane' ? (innerHeight < 801 ? 232 : 292) : t ? 176 : 0),
+    };
+  }
+  /** Moves the view so that all of these are in the free part of the map. */
+  show(pts: Pt[], closest = this.cam.z, room = 70) {
+    if (!pts.length) return;
+    const f = this.free();
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const [ax, bx, ay, by] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const z = Math.min(closest, Math.max(1.6, Math.min((f.x1 - f.x0 - 2 * room) / (bx - ax + 2), (f.y1 - f.y0 - 2 * room) / (by - ay + 2))));
+    this.camTo = { x: (ax + bx) / 2 - ((f.x0 + f.x1) / 2 - innerWidth / 2) / z, y: (ay + by) / 2 - ((f.y0 + f.y1) / 2 - innerHeight / 2) / z, z };
+  }
+  /** Moves the view only as far as it takes to bring a spot out from under a panel. */
+  nudge(p: Pt, room = 60) {
+    const f = this.free();
+    const { x, y, z } = this.cam;
+    const sx = (p.x - x) * z + innerWidth / 2;
+    const sy = (p.y - y) * z + innerHeight / 2;
+    const dx = Math.min(0, sx - f.x0 - room) + Math.max(0, sx - f.x1 + room);
+    const dy = Math.min(0, sy - f.y0 - room) + Math.max(0, sy - f.y1 + room);
+    if (dx || dy) this.camTo = { x: x + dx / z, y: y + dy / z };
+  }
+  /** Goes to the next thing that needs attention. */
+  private lastSignal = '';
+  nextSignal() {
+    const l = this.alerts();
+    if (!l.length) return this.say('Nothing needs you right now', 'good');
+    const i = l.findIndex((a) => a.key === this.lastSignal);
+    this.openAlert(l[(i + 1) % l.length]);
+  }
+  openAlert(a: Alert) {
+    this.lastSignal = a.key;
+    this.cancelTool();
+    this.building = false;
+    if (a.ref) this.select({ kind: this.kindOf(a.ref), id: a.ref }, true);
+    else if (a.act) this.act(a.act);
+    if (a.refs && a.refs.length > 1 && a.ref && GOODS[a.ref as GoodId]) this.show(a.refs.map((r) => this.locate(r)!).filter(Boolean), 6);
+    this.poke();
+  }
+  /** Does what an alert suggests. */
+  act(a: Act) {
+    const sim = this.sim;
+    switch (a.do) {
+      case 'help': {
+        const e = rescue(sim, a.id!);
+        return this.say(e || `Help is on its way to ${sim.robot(a.id!)!.name}`, e ? 'bad' : 'good');
+      }
+      case 'change':
+        return this.detour(a.id!);
+      case 'reach': {
+        const n = this.locate(a.id!);
+        if (!n) return;
+        this.sel = null;
+        this.beginDraw();
+        this.startAt({ node: a.id!, lane: null, x: n.x, y: n.y });
+        this.nudge(n, 120);
+        return this.poke();
+      }
+      case 'good':
+        return this.select({ kind: 'good', id: a.good! }, true);
+      case 'fleet':
+        this.fleetView = a.label === 'Assemble' ? 'yard' : 'cells';
+        this.tab = 'fleet';
+        this.sel = null;
+        return this.poke();
+      case 'crews':
+      case 'routine':
+        this.tab = 'routine';
+        this.sel = null;
+        if (a.id) this.openOrder = a.id;
+        return this.poke();
+      case 'send':
+        return this.sourcesFor(a.id!, a.good ?? null).length ? this.openDraft(a.id!, a.good ?? null, 99) : this.say('Nobody on the network can spare what it needs', 'bad');
+      case 'generator':
+        return this.useTool('generator');
+      default:
+    }
+  }
+  /** Opens a lane at its worst stretch with both ends of a way around it already set. */
+  detour(id: string) {
+    const l = this.sim.lane(id);
+    if (!l) return;
+    const t = laneTrouble(this.sim, l, this.laneType) ?? laneTrouble(this.sim, l);
+    const ends = t && this.wayAround(l, t);
+    if (t && !ends) {
+      this.select({ kind: 'lane', id }, true);
+      return this.say(t.kind === 'mule' ? 'Robots have no way around that camp from here. Try a second lane by another valley' : 'No robot can get around that stretch from here. Lay another lane to it instead', 'bad');
+    }
+    this.sel = null;
+    this.beginEdit(id);
+    if (!ends) return this.show(this.linePts(l.pts), 8);
+    const [a, b] = ends;
+    this.startAt({ node: null, lane: id, ...a });
+    this.rejoin = b;
+    this.show([a, b], 14, 130);
+    this.aimAt(b.x, b.y);
+    this.poke();
+  }
+  /** Two points of a lane with a way between them that keeps clear of the trouble, closest first. */
+  private wayAround(l: Lane, t: Trouble): [Pt, Pt] | null {
+    const sim = this.sim;
+    const n = l.pts.length / 2;
+    const pt = (i: number) => ({ x: l.pts[2 * i], y: l.pts[2 * i + 1] });
+    const risk = (cells: number[]) => cells.reduce((a, c) => a + sim.muleAt(c), 0);
+    const was = risk([...sim.geo(l).cell.slice(t.from, t.to + 1)]) * l.step;
+    let last = '';
+    for (const pad of [10, 24, 45, 80]) {
+      const [i, j] = [Math.max(0, t.from - pad), Math.min(n - 1, t.to + pad)];
+      if (last === `${i}/${j}`) break;
+      last = `${i}/${j}`;
+      const way = routeThrough(sim, [pt(i), pt(j)], this.cost());
+      if (!way || way.length < 2) continue;
+      const line = resample(smoothRoute(sim, way, this.cost()), 3);
+      if (laneAccess(sim, line)[this.laneType]) continue;
+      if (t.kind === 'mule' && risk([...laneGeo(sim.terrain, line).cell]) * line.step > was * 0.5) continue;
+      return [pt(i), pt(j)];
+    }
+    return null;
+  }
+  private linePts(pts: number[]): Pt[] {
+    const out: Pt[] = [];
+    for (let i = 0; i < pts.length; i += 2) out.push({ x: pts[i], y: pts[i + 1] });
+    return out;
+  }
+  /** Accepts the way around that the game suggested. */
+  takeDetour() {
+    const b = this.rejoin;
+    if (!b) return;
+    this.aimAt(b.x, b.y);
+    this.clickAt(b.x, b.y);
+  }
+
   select(s: Sel, focus = false) {
+    if (s && this.building) this.building = false;
+    this.follow = '';
     this.sel = s;
     this.draft = null;
     this.plan = null;
-    if (this.tool === 'edit') this.cancelTool();
-    if (focus && s) {
-      const p = this.locate(s.id);
-      if (p) this.camTo = { x: p.x, y: p.y, z: Math.max(this.cam.z, 8) };
-    }
+    if (this.tool !== 'none') this.cancelTool();
+    const p = s && s.kind !== 'good' ? this.locate(s.id) : null;
+    if (p && focus) this.show([p], Math.max(this.cam.z, 8));
+    else if (p && s!.kind !== 'lane' && s!.kind !== 'rail') this.nudge(p);
     this.poke();
   }
   locate(id: string): { x: number; y: number } | null {
@@ -231,6 +435,7 @@ class Game {
     return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? s.s.wild.camps.find((c) => c.id === id) ?? s.s.wild.bts.find((c) => c.id === id) ?? null;
   }
   kindOf(id: string): NonNullable<Sel>['kind'] {
+    if (GOODS[id as GoodId]) return 'good';
     return this.sim.place(id) ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : id[0] === 'm' ? 'camp' : id[0] === 'z' ? 'bt' : 'struct';
   }
 
@@ -239,12 +444,22 @@ class Game {
   sourcesFor(dst: string, g: GoodId | null, qty = 1) {
     return rankSources(this.sim, dst, g, qty).map((id) => this.sim.place(id)!);
   }
-  openDraft(dst: string, good: GoodId | null, qty: number, order?: string) {
+  /** Opens the send form for an order, or the place itself when nobody has any to spare. */
+  openOrderCard(o: Order) {
+    const left = o.qty - o.done;
+    const way = Math.min(this.sim.due(o.node, o.good), left);
+    if (this.sourcesFor(o.node, o.good, left).length) return this.openDraft(o.node, o.good, left - way > 0 ? left - way : left, o.id);
+    this.select({ kind: 'good', id: o.good });
+    this.say(`No connected place can spare ${GOODS[o.good].name.toLowerCase()} right now`);
+  }
+  openDraft(dst: string, good: GoodId | null, qty: number, order?: string, robot?: string) {
     const src = this.sourcesFor(dst, good, qty)[0]?.id ?? null;
     this.draft = { dst, src, good, qty: Math.max(1, Math.ceil(qty)), robot: null, order };
     this.sel = null;
+    this.building = false;
+    this.makeRoom();
     this.cancelTool();
-    this.draft.robot = this.ableRobot() ?? this.bestRobot();
+    this.draft.robot = robot ?? this.ableRobot() ?? this.bestRobot();
     this.fit();
     this.replan();
     this.frame();
@@ -257,9 +472,45 @@ class Game {
     const d = this.draft;
     const a = d?.src && this.locate(d.src);
     const b = d && this.locate(d.dst);
-    if (!a || !b) return;
-    const z = Math.min(this.cam.z, Math.max(2.4, Math.min((innerWidth - 700) / (Math.abs(a.x - b.x) + 14), (innerHeight - 220) / (Math.abs(a.y - b.y) + 14))));
-    this.camTo = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z };
+    if (a && b) this.show([a, b], Math.max(this.cam.z, 5), 90);
+  }
+  /** Collects from another place, when it has what is asked for. */
+  setSource(id: string) {
+    const d = this.draft;
+    if (!d || id === d.dst) return;
+    if (!this.sourcesFor(d.dst, d.good).some((p) => p.id === id)) return this.say(`${this.sim.nameOf(id)} has ${d.good ? `no ${GOODS[d.good].name.toLowerCase()}` : 'nothing it needs'} to spare`);
+    d.src = id;
+    this.fit();
+    this.replan();
+    this.frame();
+    sfx('pick');
+    if (this.needsLane() && d.robot) this.beginDraw();
+    this.poke();
+  }
+  /** Working robots, those closest to finishing first, with a rough time for each. */
+  nextFree(): { r: Robot; min: number }[] {
+    const sim = this.sim;
+    return sim.s.robots
+      .filter((r) => r.job && r.state !== 'stranded')
+      .map((r) => {
+        let d = 0;
+        r.legs.forEach((l, i) => (d += Math.abs(l.b - (i === 0 && !r.at ? r.s : l.a)) * (sim.lane(l.lane)?.step ?? 1)));
+        const j = r.job!;
+        if (j.kind === 'haul' && j.phase === 'toSrc' && j.src) {
+          const a = sim.node(j.src);
+          const b = sim.node(j.dst);
+          if (a && b) d += Math.hypot(a.x - b.x, a.y - b.y) * 1.25;
+        }
+        return { r, min: d / (ROBOTS[r.type].speed * 0.62) + 8 };
+      })
+      .sort((a, b) => a.min - b.min);
+  }
+  /** Raises every standing order that brings this to a place, so the next free robots go there. */
+  putFirst(dst: string, good: GoodId | null) {
+    const list = this.sim.s.standing.filter((o) => (o.b === dst || (o.both && o.a === dst)) && (!o.good || !good || o.good === good));
+    if (!list.length) return this.openStanding(undefined, dst);
+    for (const o of list) (o.priority = 3), (o.paused = false), (o.level = 1);
+    this.say(`Standing orders to ${this.sim.nameOf(dst)} go first now`, 'good');
   }
   freeRobots(): Robot[] {
     return this.sim.s.robots.filter(isFree);
@@ -300,26 +551,41 @@ class Game {
       Math.hypot(r.x - src.x, r.y - src.y) + (payload(r) < kg ? 12 * (kg / payload(r)) : 0) + (1 - r.battery / batteryCap(r)) * 25 + ROBOTS[r.type].capacity / 40;
     return pool.sort((a, b) => score(a) - score(b))[0]?.id ?? null;
   }
-  openStanding(a?: string, b?: string, good: GoodId | '' = '') {
+  /** Starts a standing order. Ends that are not given yet are clicked on the map. */
+  openStanding(a = '', b = '', good: GoodId | '' = '') {
     const sim = this.sim;
-    const j = sim.s.places.filter((p) => knows(sim, p.id));
     if (!standingOpen(sim)) return this.say('Standing orders open up once a first settlement joins the network');
     if (!sim.s.groups.length) addGroup(sim, 'Couriers');
-    const from = a ?? j[0].id;
-    this.soDraft = { a: from, b: b ?? j.find((p) => p.id !== from)!.id, good, group: sim.s.groups[0].id, both: !good };
-    this.tab = 'routine';
+    if (!a && b) [a, b] = [b, ''];
     this.draft = null;
+    this.sel = null;
+    this.building = false;
     this.cancelTool();
+    this.soDraft = { a, b, good, group: sim.s.groups[0].id, both: !good };
+    this.tab = 'routine';
+    this.poke();
+  }
+  /** A place clicked while a standing order is being set up. */
+  pickEnd(id: string) {
+    const d = this.soDraft!;
+    if (!this.sim.place(id)) return;
+    if (!knows(this.sim, id)) return this.say(`${this.sim.nameOf(id)} takes regular traffic after ${KNOWN_AT} crates delivered by hand`);
+    if (!d.a || (d.a && d.b)) (d.a = id), (d.b = '');
+    else if (d.a !== id) d.b = id;
+    sfx('pick');
+    this.poke();
   }
   confirmStanding() {
     const d = this.soDraft;
     if (!d) return;
+    if (!d.a || !d.b) return this.say('Click the two places it should run between');
     const r = addStanding(this.sim, d.a, d.b, d.group, d.good || null, d.both);
     if (typeof r === 'string') return this.say(r, 'bad');
     this.soDraft = null;
+    this.openOrder = r.id;
     sfx('lane');
     const idle = this.sim.s.robots.filter((q) => q.group === d.group).length;
-    this.say(idle ? 'Standing order set. The group will keep it going' : 'Standing order set. Now put some robots in the group, in the Fleet tab', 'good');
+    this.say(idle ? 'Standing order set. The group will keep it going' : 'Standing order set. Now put some robots in the group, from the fleet', 'good');
   }
   /** Keeps the amount within what the source has and the robot can lift. */
   fit() {
@@ -347,11 +613,16 @@ class Game {
     const d = this.draft;
     this.plan = null;
     this.planSurvey = null;
+    this.planSection = null;
     if (!d || !d.src || !d.robot) return;
     const r = this.sim.robot(d.robot);
     if (!r || !this.items().length) return;
     this.plan = planTrip(this.sim, r, d.src, d.dst, this.items());
-    if (this.plan.toDst) this.planSurvey = surveyLegs(this.sim, r, this.plan.toDst.legs, kgOf(this.items()) / payload(r));
+    const to = this.plan.toDst;
+    if (!to) return;
+    const load = kgOf(this.items()) / payload(r);
+    this.planSurvey = surveyLegs(this.sim, r, to.legs, load);
+    this.planSection = sectionOf(this.sim, r, spansOf(this.sim, to.legs), load, this.plan.toSrc?.battery ?? r.battery, to.stops);
   }
   /** True when no line of any kind joins the two ends yet. */
   needsLane() {
@@ -415,6 +686,91 @@ class Game {
       this.clickAt(p.x, p.y);
     }
   }
+  /** Lets places be joined to a centre by clicking them. */
+  beginConnect(id: string) {
+    this.sel = null;
+    this.draft = null;
+    this.building = false;
+    this.cancelTool();
+    if (!standingOpen(this.sim)) return this.say('Standing orders open up once a first settlement joins the network');
+    this.tool = 'connect';
+    this.hub = id;
+    this.show(this.sim.s.places.filter((p) => knows(this.sim, p.id)), 8, 60);
+    this.poke();
+  }
+  hubLinks() {
+    return this.sim.s.standing.filter((o) => o.a === this.hub || o.b === this.hub);
+  }
+  /** Switches the standing order between the centre and a place on or off. */
+  toggleLink(id: string) {
+    const sim = this.sim;
+    if (id === this.hub || !sim.place(id)) return;
+    const on = this.hubLinks().filter((o) => o.a === id || o.b === id);
+    if (on.length) {
+      for (const o of on) removeStanding(sim, o.id);
+      this.say(`${sim.nameOf(id)} no longer trades with ${sim.nameOf(this.hub)}`);
+    } else {
+      if (!sim.s.groups.length) addGroup(sim, 'Couriers');
+      const crew = sim.s.groups.find((q) => q.home === this.hub) ?? sim.s.groups[0];
+      const r = addStanding(sim, this.hub, id, crew.id, null, true);
+      if (typeof r === 'string') return this.say(r, 'bad');
+      this.say(`${sim.nameOf(id)} connected, looked after by ${crew.name}`, 'good');
+    }
+    sfx('pick');
+    this.poke();
+  }
+  /** Sends the picked robot to a place, with whatever that place lacks most. */
+  sendRobot(dst: string) {
+    const r = this.sender;
+    if (!this.sourcesFor(dst, null).length) return this.say(`Nothing ${this.sim.nameOf(dst)} needs can be spared right now`);
+    this.openDraft(dst, null, 1, undefined, r);
+  }
+  /** A mixed load of what a place lacks most. */
+  supply(id: string) {
+    if (this.sourcesFor(id, null).length) this.openDraft(id, null, 1);
+    else this.say('Nothing it needs can be spared right now');
+  }
+  toggleFollow() {
+    const s = this.sel;
+    if (!this.follow && (s?.kind === 'robot' || s?.kind === 'train')) this.follow = s.id;
+    else this.follow = '';
+    this.poke();
+  }
+  /** Steps back out of whatever is open, one thing at a time. */
+  back() {
+    if (this.menu || this.help) this.menu = this.help = false;
+    else if (this.stroke && !this.rejoin && (this.stroke.ways.length || !this.draft)) return this.undoStroke();
+    else if (this.draft) return this.closeDraft();
+    else if (this.tool !== 'none') return this.cancelTool();
+    else if (this.soDraft) this.soDraft = null;
+    else if (this.sel) return this.select(null);
+    else if (this.building) this.building = false;
+    else if (this.tab) this.tab = null;
+    else this.forecast = 0;
+    this.poke();
+  }
+  closeDraft() {
+    const laid = this.draft?.laid;
+    this.draft = null;
+    this.plan = null;
+    this.cancelTool();
+    if (laid) this.say('Nothing was sent. The new lane stays, and you can remove it by clicking it');
+  }
+  /** The main button of whatever is open. */
+  confirm() {
+    if (this.rejoin) this.takeDetour();
+    else if (this.draft) this.send();
+    else if (this.soDraft) this.confirmStanding();
+    else if (this.tool === 'connect') this.cancelTool();
+  }
+  /** The next place clicked is where this robot goes. */
+  beginTarget(robot: string) {
+    this.sel = null;
+    this.cancelTool();
+    this.tool = 'target';
+    this.sender = robot;
+    this.poke();
+  }
   /** Picks a building tool, or puts it down when it is already in hand. */
   useTool(t: Tool) {
     const on = this.tool === t && !this.draft;
@@ -422,7 +778,8 @@ class Game {
     this.plan = null;
     this.sel = null;
     this.cancelTool();
-    if (on) return;
+    if (on) return this.poke();
+    this.makeRoom();
     if (t === 'draw') return this.beginDraw();
     if (t === 'rail' && this.sim.s.places.filter(isStation).length < 2) return this.say('Track runs between two bases. Connect a second city or build a distribution centre first');
     this.tool = t;
@@ -430,6 +787,8 @@ class Game {
   }
   beginDraw() {
     this.tool = 'draw';
+    this.sel = null;
+    this.makeRoom();
     this.stroke = null;
     this.strokeInfo = null;
     this.editLane = null;
@@ -440,6 +799,9 @@ class Game {
   }
   beginEdit(lane: string) {
     this.tool = 'edit';
+    this.sel = null;
+    this.building = false;
+    this.makeRoom();
     this.stroke = null;
     this.strokeInfo = null;
     this.editLane = lane;
@@ -454,6 +816,8 @@ class Game {
     this.roadStart = null;
     this.bridgePick = null;
     this.editLane = null;
+    this.rejoin = null;
+    this.sender = '';
     this.poke();
   }
   private startAt(from: Snap) {
@@ -595,7 +959,8 @@ class Game {
     const kit = r ?? { type: this.laneType, spare: false, cover: false };
     const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
     this.measureLoss();
-    this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load };
+    const end = line.pts.length / 2 - 1;
+    this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load, section: sectionOf(this.sim, kit, [{ ...line, a: 0, b: end }], load, r?.battery ?? batteryCap(kit)) };
     this.poke();
   }
   /** Kilometres of road a change to a lane would leave behind. */
@@ -627,6 +992,7 @@ class Game {
       const w = addRail(sim, s.legs.flat(), s.from.node!, end.node!);
       this.cancelTool();
       if (typeof w === 'string') return this.say(w, 'bad');
+      this.building = false;
       this.sel = { kind: 'rail', id: w.id };
       sfx('lane');
       return this.say('Line marked out. Haul the materials to the depot at each end and the crews lay track outward', 'good');
@@ -666,7 +1032,7 @@ class Game {
         this.beginDraw();
         this.say('Lane added. The two ends are not joined yet, so keep going');
       }
-    } else this.sel = { kind: 'lane', id: l.id };
+    } else if (!this.building) this.sel = { kind: 'lane', id: l.id };
     this.poke();
   }
 
@@ -755,6 +1121,7 @@ class Game {
       if (typeof b === 'string') return this.say(b, 'bad');
       sfx('place');
       this.cancelTool();
+      this.building = false;
       this.sel = { kind: 'struct', id: b.id };
       return offLane(this.sim, b) ? this.say('Bridge site marked, but no lane reaches it. Lay one to the marked bank') : this.say('Bridge site marked. Haul the materials to the bank', 'good');
     }
@@ -764,6 +1131,7 @@ class Game {
       if (typeof s === 'string') return this.say(s, 'bad');
       sfx('place');
       this.cancelTool();
+      this.building = false;
       this.sel = { kind: 'struct', id: s.id };
       return this.say(at.lane ? 'Centre marked out. Haul the materials to it' : 'Centre marked out, but no lane reaches it. Lay one to it first', at.lane ? 'good' : undefined);
     }
@@ -774,6 +1142,7 @@ class Game {
     sfx('place');
     const st = this.sim.s.structs[this.sim.s.structs.length - 1];
     this.cancelTool();
+    this.building = false;
     this.sel = { kind: 'struct', id: st.id };
     if (railSide(this.sim, st)) return this.say('Site marked beside the track. Its crews bring the materials from the bases at either end', 'good');
     this.say(at.lane ? 'Site marked. Now haul the materials to it' : 'Site marked away from any lane. It needs a lane of its own before you can supply it', 'good');

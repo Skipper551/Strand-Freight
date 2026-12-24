@@ -162,3 +162,42 @@ export function whyNoRoute(sim: Sim, kit: Kit, a: string, b: string): string {
   if (findPath(sim, kit, { at: a }, b, 1e6, 0.6, { ignoreBattery: true })) return `Out of battery range from ${na} to ${nb}. A generator beside the lane would fix it`;
   return `A ${ROBOTS[kit.type].name} cannot cross the ground between ${na} and ${nb}`;
 }
+
+export interface Trouble {
+  /** samples the trouble starts and ends at */
+  from: number;
+  to: number;
+  kind: 'block' | 'mule';
+  why: string;
+}
+/** The worst stretch of a lane: ground a robot type cannot cross, or else MULE ground. */
+export function laneTrouble(sim: Sim, l: Lane, type: RobotType = 'light'): Trouble | null {
+  const b = surveyLine(sim, { type, spare: false, cover: false }, l, 0.5).blocks;
+  if (b.length) return { from: b[0].from, to: b[b.length - 1].to, kind: 'block', why: b[0].why };
+  const cell = sim.geo(l).cell;
+  let from = -1;
+  let to = -1;
+  for (let i = 0; i < cell.length; i++) if (sim.muleAt(cell[i]) > 0.0002) (from = from < 0 ? i : from), (to = i);
+  return from < 0 ? null : { from, to, kind: 'mule', why: 'MULE camp' };
+}
+
+/** The lane that keeps every robot from a site, when changing it would help. */
+export function blockedLane(sim: Sim, id: string): Lane | null {
+  const near = (sim.graph().verts.get(id)?.edges ?? []).map((e) => sim.lane(e.lane)).filter((l): l is Lane => !!l && !l.retired);
+  return [...near, ...sim.s.lanes.filter((l) => !l.retired && !near.includes(l))].find((l) => laneTrouble(sim, l)?.kind === 'block') ?? null;
+}
+
+/** The busiest lane past a camp. */
+export function campLane(sim: Sim, c: { x: number; y: number }): Lane | null {
+  let best: Lane | null = null;
+  let top = 0;
+  for (const l of sim.s.lanes) {
+    if (l.retired || l.closed) continue;
+    const { cell } = sim.geo(l);
+    let risk = 0;
+    for (let i = 0; i < cell.length; i++) if (Math.hypot(l.pts[2 * i] - c.x, l.pts[2 * i + 1] - c.y) < 18) risk += sim.muleAt(cell[i]);
+    risk *= 1 + sim.s.robots.filter((r) => r.legs.some((g) => g.lane === l.id)).length;
+    if (risk > top) (top = risk), (best = l);
+  }
+  return best;
+}

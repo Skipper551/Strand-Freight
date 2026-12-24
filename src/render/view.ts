@@ -1,17 +1,27 @@
 import { game } from '../game';
 import { capacity, centreSpot, total } from '../sim/centre';
 import { GEN_RADIUS, SHELTER_RADIUS } from '../sim/graph';
-import { GOODS, kgOf } from '../sim/goods';
+import { flowOf } from '../sim/flow';
+import { GOODS, kgOf, type GoodId } from '../sim/goods';
 import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
 import { H, N, W } from '../sim/terrain';
+import { defOf } from '../sim/places';
 import { btAt, campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
-import type { Lane, Place, RailLine, Robot, Struct } from '../sim/types';
+import type { Lane, Order, Place, RailLine, Robot, Struct } from '../sim/types';
+import { GOOD_PATHS } from '../ui/icons';
 import { TerrainGL } from './terrainGL';
 
+/** Gold is the network and its cargo, ice is what has been chosen or is on its way, coral is trouble. */
 export const C = {
-  net: '#f5b45c', netDim: 'rgba(245,180,92,', ink: '#0b0f12', text: '#eaf0f2', dim: '#a3b1b8',
-  bad: '#ee7461', warn: '#e9c874', good: '#a4d3b6', cool: '#a8d2e3', coolDim: 'rgba(168,210,227,',
+  net: '#f0ab4e', netDim: 'rgba(240,171,78,', ink: '#0a0e10', text: '#e6eae8', dim: '#a3b0b4',
+  bad: '#f07a66', badDim: 'rgba(240,122,102,', cool: '#a8d2e3', coolDim: 'rgba(168,210,227,', hair: 'rgba(196,212,216,',
+};
+const ICON = new Map<GoodId, Path2D>();
+const icon = (g: GoodId) => {
+  let p = ICON.get(g);
+  if (!p) ICON.set(g, (p = new Path2D(GOOD_PATHS[g])));
+  return p;
 };
 export const FONT = '"IBM Plex Sans Condensed", "Arial Narrow", sans-serif';
 export const MONO = '"IBM Plex Mono", ui-monospace, monospace';
@@ -51,25 +61,22 @@ export class View {
     }
     this.lastCam = '';
   }
-  /** The left panel covers part of the map, so its middle sits to the right. */
-  get mid() {
-    return this.w / 2 + (game.screen === 'play' ? 148 : 0);
-  }
-  sx = (x: number) => (x - game.cam.x) * game.cam.z + this.mid;
+  sx = (x: number) => (x - game.cam.x) * game.cam.z + this.w / 2;
   sy = (y: number) => (y - game.cam.y) * game.cam.z + this.h / 2;
   toMap(px: number, py: number) {
-    return { x: (px - this.mid) / game.cam.z + game.cam.x, y: (py - this.h / 2) / game.cam.z + game.cam.y };
+    return { x: (px - this.w / 2) / game.cam.z + game.cam.x, y: (py - this.h / 2) / game.cam.z + game.cam.y };
   }
   minZoom() {
-    return Math.max(1.2, Math.min((this.w - 296) / (W + 10), this.h / (H + 24)));
+    return Math.max(1.2, Math.min((this.w - 60) / (W + 10), this.h / (H + 24)));
   }
   zoomAt(px: number, py: number, k: number) {
     const c = game.cam;
     const m = this.toMap(px, py);
     c.z = Math.min(42, Math.max(this.minZoom(), c.z * k));
-    c.x = m.x - (px - this.mid) / c.z;
+    c.x = m.x - (px - this.w / 2) / c.z;
     c.y = m.y - (py - this.h / 2) / c.z;
     game.camTo = null;
+    game.follow = '';
     this.clamp();
   }
   clamp() {
@@ -88,13 +95,15 @@ export class View {
       this.seenTrail = this.seenVer = -1;
       this.lastCam = '';
     }
+    const led = g.follow ? (sim.robot(g.follow) ?? sim.train(g.follow)) : null;
+    if (led) g.camTo = { x: led.x + (g.sel ? 186 / g.cam.z : 0), y: led.y, z: g.camTo?.z };
     if (g.camTo) {
       const k = 1 - Math.exp(-dt * 6);
       const z = g.camTo.z ?? g.cam.z;
       g.cam.x += (g.camTo.x - g.cam.x) * k;
       g.cam.y += (g.camTo.y - g.cam.y) * k;
       g.cam.z *= Math.pow(z / g.cam.z, k);
-      if (Math.abs(g.camTo.x - g.cam.x) + Math.abs(g.camTo.y - g.cam.y) + Math.abs(z - g.cam.z) < 0.05) g.camTo = null;
+      if (Math.abs(g.camTo.x - g.cam.x) + Math.abs(g.camTo.y - g.cam.y) + Math.abs(z - g.cam.z) < 0.05 && !led) g.camTo = null;
     }
     if (g.screen === 'title') {
       g.cam.z = Math.max(4, this.minZoom() * 1.6);
@@ -111,14 +120,14 @@ export class View {
       this.lastDyn = now;
       this.lastCam = '';
     }
-    const showPower = g.tool === 'generator' || g.tool === 'draw' || g.tab === 'build';
+    const showPower = g.lens === 'power' || g.tool === 'generator' || g.tool === 'draw' || g.tool === 'rail';
     const pf = this.powerFade + ((showPower ? 1 : 0) - this.powerFade) * Math.min(1, dt * 7);
     this.powerFade = Math.abs(pf - (showPower ? 1 : 0)) < 0.01 ? (showPower ? 1 : 0) : pf;
     const intro = g.introAt ? Math.min(1, (now - g.introAt) / 2600) : 1;
     // The land only needs redrawing when the view moves, or a few times a second for its slow motion.
     const cam = `${g.cam.x.toFixed(3)},${g.cam.y.toFixed(3)},${g.cam.z.toFixed(4)}`;
     if (cam !== this.lastCam || intro < 1 || now - this.lastTerrain > 90) {
-      this.gl.draw(g.cam.x - (this.mid - this.w / 2) / g.cam.z, g.cam.y, g.cam.z * this.dpr, this.time, intro);
+      this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro);
       this.lastCam = cam;
       this.lastTerrain = now;
     }
@@ -129,7 +138,9 @@ export class View {
     x.globalAlpha = Math.min(1, Math.max(0, (intro - 0.35) * 2.2));
     x.lineCap = 'round';
     x.lineJoin = 'round';
-    this.wild();
+    const good = g.sel?.kind === 'good' ? (g.sel.id as GoodId) : null;
+    if (!good) this.wild();
+    if (g.lens === 'rain' || g.forecast) this.fronts();
     if (this.powerFade > 0) this.power();
     for (const l of sim.s.rails) this.rail(l);
     for (const s of sim.s.structs) if (s.pts) this.works(s);
@@ -137,10 +148,14 @@ export class View {
     this.paving();
     if (g.plan?.toDst && g.draft) this.route(g.plan);
     this.selectedRoute();
+    this.arcs();
+    if (good) this.rings(good);
     for (const s of sim.s.structs) if ((!s.pts && s.kind !== 'rail') || s.state !== 'done' || (s.kind === 'bridge' && s.cond <= 10)) this.struct(s);
+    this.arrange();
     for (const p of sim.s.places) this.place(p);
     this.trains(alpha);
     this.robots(alpha);
+    for (const p of sim.s.places) this.names(p);
     this.stroke();
     this.toolGhost();
     x.globalAlpha = 1;
@@ -178,17 +193,52 @@ export class View {
     }
   }
 
+  /** Every front as it is at the time on show, with an arrow to where it will be three hours on. */
+  fronts() {
+    const x = this.x;
+    const w = game.sim.s.wild;
+    const t = game.sim.min + game.forecast * 60;
+    for (const f of w.fronts) {
+      if (t < f.t0 - 60 || t > f.t1) continue;
+      const h = Math.max(0, t - f.t0) / 60;
+      const sp = Math.hypot(f.vx, f.vy);
+      const [ux, uy] = [f.vx / sp, f.vy / sp];
+      const [cx, cy] = [f.x + f.vx * h, f.y + f.vy * h];
+      // The leading edge, bowed like the rain itself.
+      x.beginPath();
+      for (let k = -10; k <= 10; k++) {
+        const side = (k / 10) * f.wide * 0.96;
+        const along = f.deep * Math.sqrt(Math.max(0, 1 - (side / f.wide) ** 2)) - (side * side) / (f.wide * 2.6);
+        x[k === -10 ? 'moveTo' : 'lineTo'](this.sx(cx + ux * along - uy * side), this.sy(cy + uy * along + ux * side));
+      }
+      x.strokeStyle = C.coolDim + '.9)';
+      x.lineWidth = 1.6;
+      x.stroke();
+      const tip = f.deep + 6;
+      const [ax, ay] = [this.sx(cx + ux * tip), this.sy(cy + uy * tip)];
+      const [bx, by] = [this.sx(cx + ux * (tip + sp * 3)), this.sy(cy + uy * (tip + sp * 3))];
+      x.beginPath();
+      x.moveTo(ax, ay);
+      x.lineTo(bx, by);
+      x.moveTo(bx - (ux + uy * 0.6) * 9, by - (uy - ux * 0.6) * 9);
+      x.lineTo(bx, by);
+      x.lineTo(bx - (ux - uy * 0.6) * 9, by - (uy + ux * 0.6) * 9);
+      x.stroke();
+      this.label('in 3 hours', bx + ux * 14, by + uy * 14 + 4, C.cool, 13);
+    }
+  }
+
   /** MULE ground and the names of BT areas. */
   wild() {
     const x = this.x;
     const z = game.cam.z;
-    const placing = game.tool !== 'none' && game.tool !== 'edit';
+    const placing = game.tool !== 'none' && game.tool !== 'edit' && game.tool !== 'connect' && game.tool !== 'target';
     for (const b of game.sim.s.wild.bts) {
       if (game.forecast) break;
       if (placing) {
         x.beginPath();
         x.arc(this.sx(b.x), this.sy(b.y), b.r * z, 0, 7);
-        x.strokeStyle = 'rgba(214,196,160,.55)';
+        x.strokeStyle = C.hair + '.5)';
         x.lineWidth = 1;
         x.setLineDash([2, 5]);
         x.stroke();
@@ -197,7 +247,17 @@ export class View {
       const m = this.toMap(this.mouse.x, this.mouse.y);
       // The tool under the cursor says so itself.
       if (placing && Math.hypot(m.x - b.x, m.y - b.y) < b.r) continue;
-      if (z > 1.9) this.label(placing ? 'BTs, no crews' : 'BTs', this.sx(b.x), this.sy(b.y) + 4, 'rgba(240,228,204,.95)', 14);
+      const on = game.sel?.id === b.id || game.hover?.id === b.id;
+      if (on || game.lens === 'threat') {
+        x.beginPath();
+        x.arc(this.sx(b.x), this.sy(b.y), b.r * z, 0, 7);
+        x.strokeStyle = C.hair + (on ? '.9)' : '.5)');
+        x.lineWidth = 1.2;
+        x.setLineDash([1, 5]);
+        x.stroke();
+        x.setLineDash([]);
+      }
+      if (on || placing || game.lens === 'threat' || z > 2.6) this.label(placing ? 'BTs, no crews' : 'BT area', this.sx(b.x), this.sy(b.y) + 5, C.dim, 13);
     }
     for (const c of game.sim.s.wild.camps) {
       const r = campReach(c) * z;
@@ -205,10 +265,10 @@ export class View {
       const ring = (cx: number, cy: number, a: number, dash: number[]) => {
         x.beginPath();
         x.arc(cx, cy, r, 0, 7);
-        x.fillStyle = `rgba(238,116,97,${0.1 * a})`;
+        x.fillStyle = `rgba(240,122,102,${0.1 * a})`;
         x.fill();
         x.setLineDash(dash);
-        x.strokeStyle = `rgba(238,116,97,${(on ? 0.95 : 0.6) * a})`;
+        x.strokeStyle = `rgba(240,122,102,${(on ? 0.95 : 0.6) * a})`;
         x.lineWidth = on ? 1.8 : 1.2;
         x.stroke();
         x.setLineDash([]);
@@ -223,11 +283,11 @@ export class View {
         x.beginPath();
         x.moveTo(px, py);
         x.lineTo(nx, ny);
-        x.strokeStyle = 'rgba(238,116,97,.4)';
+        x.strokeStyle = 'rgba(240,122,102,.4)';
         x.setLineDash([2, 6]);
         x.stroke();
         x.setLineDash([]);
-        this.label('MULEs moving here', nx, ny + 4, C.bad, 12);
+        this.label('MULEs moving here', nx, ny + 4, C.bad, 13);
       }
       // Two crossed poles stand for a camp.
       const k = 6;
@@ -239,7 +299,7 @@ export class View {
       x.moveTo(px + k, py + k * 0.8);
       x.lineTo(px - k * 0.35, py - k);
       x.stroke();
-      if (z > 1.9 || on) this.label('MULE camp', px, py + 20, C.bad, 12);
+      if (on || game.lens === 'threat') this.label(game.lens === 'threat' && c.taken ? `MULE camp, ${c.taken} taken` : 'MULE camp', px, py + 21, C.bad, 13);
     }
   }
 
@@ -303,7 +363,7 @@ export class View {
     }
     x.lineWidth = sel ? 2 : 1.3;
     if (l.closed) {
-      x.strokeStyle = 'rgba(238,116,97,.75)';
+      x.strokeStyle = 'rgba(240,122,102,.75)';
       x.setLineDash([3, 6]);
     } else x.strokeStyle = C.netDim + (sel || hov ? '1)' : '.72)');
     x.stroke();
@@ -354,10 +414,10 @@ export class View {
       x.lineWidth = w;
       x.stroke();
     }
-    if (s.cond < 45 && s.cond > 10) {
+    if (s.cond < (game.lens === 'wear' ? 70 : 45) && s.cond > 10) {
       // Worn through in places.
-      x.strokeStyle = 'rgba(233,200,116,.5)';
-      x.lineWidth = 1.4;
+      x.strokeStyle = C.badDim + (game.lens === 'wear' ? '.95)' : '.5)');
+      x.lineWidth = game.lens === 'wear' ? 2.6 : 1.4;
       x.setLineDash([2, 8]);
       x.stroke();
       x.setLineDash([]);
@@ -367,6 +427,7 @@ export class View {
       x.lineWidth = w + 7;
       x.stroke();
     }
+    if (game.lens === 'wear' && s.cond < 70) this.label(`${Math.round(s.cond)}%`, this.sx(s.x), this.sy(s.y) - 10, C.bad, 13);
   }
 
   /** Track: two rails and sleepers up close, a ladder line from afar. */
@@ -409,14 +470,14 @@ export class View {
     }
     // Dark and broken stretches, marked where they matter.
     const lit = game.sim.railFeed(l);
-    if (sel || game.tab === 'build' || game.tool === 'generator') {
+    if (sel || game.lens === 'power' || game.tool === 'generator') {
       let from = -1;
       for (let i = 0; i <= n; i++) {
         const dark = i < n && !lit[i];
         if (dark && from < 0) from = i;
         if (!dark && from >= 0) {
           this.path(l.pts, from, i - 1);
-          x.strokeStyle = 'rgba(238,116,97,.5)';
+          x.strokeStyle = 'rgba(240,122,102,.5)';
           x.lineWidth = 9;
           x.stroke();
           from = -1;
@@ -426,7 +487,7 @@ export class View {
     l.cond.forEach((c, i) => {
       if (c > 45) return;
       this.path(l.pts, i * SECTION, Math.min(n - 1, (i + 1) * SECTION));
-      x.strokeStyle = c <= 5 ? 'rgba(238,116,97,.9)' : 'rgba(233,200,116,.6)';
+      x.strokeStyle = c <= 5 ? C.badDim + '.95)' : C.badDim + '.6)';
       x.lineWidth = 4;
       x.setLineDash([4, 5]);
       x.stroke();
@@ -485,7 +546,7 @@ export class View {
         x.lineWidth = 1.4;
         x.stroke();
       }
-      if (sel || (z > 5 && t.state === 'run')) this.label(t.name, hx, hy - 16, t.wait && t.state === 'run' ? C.warn : '#fff', 12, 500);
+      if (sel || (z > 5 && t.state === 'run')) this.label(t.name, hx, hy - 16, t.wait && t.state === 'run' ? C.bad : C.text, 13);
     }
   }
 
@@ -504,7 +565,7 @@ export class View {
       const p = g.bridgePick;
       show(p.pts, 'rgba(255,255,255,.75)');
       const need = (Object.keys(p.need) as (keyof typeof GOODS)[]).map((k) => `${p.need[k]} ${GOODS[k].name.toLowerCase()}`).join(', ');
-      this.label(`Bridge, ${Math.round((p.pts.length / 2 - 1) * 100)} m: ${need}`, this.sx(p.pts[0]), this.sy(p.pts[1]) - 16, '#fff', 13);
+      this.label(`Bridge, ${Math.round((p.pts.length / 2 - 1) * 100)} m: ${need}`, this.sx(p.pts[0]), this.sy(p.pts[1]) - 16, C.text, 13);
     }
   }
 
@@ -541,9 +602,9 @@ export class View {
     });
   }
 
-  label(text: string, px: number, py: number, col: string, size = 13, weight = 500, align: CanvasTextAlign = 'center') {
+  label(text: string, px: number, py: number, col: string, size = 13, weight = 400, align: CanvasTextAlign = 'center', font = FONT) {
     const x = this.x;
-    x.font = `${weight} ${size}px ${FONT}`;
+    x.font = `${weight} ${size}px ${font}`;
     x.textAlign = align;
     x.lineWidth = 3.5;
     x.strokeStyle = 'rgba(9,12,15,.85)';
@@ -552,16 +613,192 @@ export class View {
     x.fillText(text, px, py);
   }
 
+  // Places and their labels -----------------------------------------------------------------------
+
+  radius(p: Place) {
+    return (p.kind === 'city' ? 13 : 8.5) + Math.min(7, game.cam.z * 0.35) + (p.size - 1) * 1.6;
+  }
+  /** Boxes with the goods a place asks for, so the map itself can be clicked to send them. */
+  tags: { x: number; y: number; w: number; h: number; order: Order }[] = [];
+  private spots = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number }>();
+  private widths = new Map<string, number>();
+  private wide(t: string, size: number) {
+    const k = size + t;
+    let w = this.widths.get(k);
+    if (w === undefined) {
+      this.x.font = `400 ${size}px ${FONT}`;
+      this.widths.set(k, (w = this.x.measureText(t).width));
+      if (this.widths.size > 400) this.widths.clear();
+    }
+    return w;
+  }
+  /** A figure to show under a place's name while something about it is being decided. */
+  private noteFor(p: Place): [string, boolean] {
+    const g = game;
+    const d = g.draft;
+    if (d && p.joined) {
+      if (d.dst === p.id) {
+        const n = d.good ? g.sim.want(p.id, d.good) : 0;
+        return [n >= 1 ? `wants ${Math.ceil(n)}` : '', false];
+      }
+      const n = d.good ? g.sim.spare(p.id, d.good) : 0;
+      return [n >= 1 ? `${Math.floor(n)} spare` : '', false];
+    }
+    if (g.sel?.kind === 'good') {
+      const f = this.flow;
+      const u = f?.users.find((q) => q.p.id === p.id);
+      if (u) return [u.days < 0.05 ? 'none left' : `${u.days > 9 ? '9+' : u.days.toFixed(1)} days`, u.days < 1];
+      const m = f?.makers.find((q) => q.p.id === p.id);
+      if (m) return [`makes ${Math.round(m.a)} a day`, false];
+    }
+    return ['', false];
+  }
+  /** Finds a side for every name where it does not cover another place, name or tag. */
+  private arrange() {
+    const z = game.cam.z;
+    const list = game.sim.s.places
+      .map((p) => ({ p, px: this.sx(p.x), py: this.sy(p.y), R: this.radius(p) }))
+      .filter((q) => q.px > -160 && q.py > -90 && q.px < this.w + 160 && q.py < this.h + 90);
+    type Box = [number, number, number, number];
+    const taken: Box[] = list.map((q) => [q.px - q.R - 5, q.py - q.R - 5, q.px + q.R + 5, q.py + q.R + 5]);
+    this.tags = [];
+    for (const q of list) {
+      if (game.sel?.kind === 'good' || game.tool === 'connect' || z < 1.7) continue;
+      const all = game.sim.s.orders.filter((o) => o.node === q.p.id && (z > 5 || o.late || o.urgent)).slice(0, 4);
+      const w = 24;
+      all.forEach((order, i) => this.tags.push({ x: q.px - (all.length * w) / 2 + i * w + 1, y: q.py - q.R - 31, w: 22, h: 22, order }));
+      if (all.length) taken.push([q.px - (all.length * w) / 2, q.py - q.R - 31, q.px + (all.length * w) / 2, q.py - q.R - 8]);
+    }
+    const hit = (b: Box) => taken.reduce((n, t) => n + Math.max(0, Math.min(b[2], t[2]) - Math.max(b[0], t[0])) * Math.max(0, Math.min(b[3], t[3]) - Math.max(b[1], t[1])), 0);
+    const next = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number }>();
+    list.sort((a, b) => (b.p.kind === 'city' ? 1 : 0) - (a.p.kind === 'city' ? 1 : 0));
+    for (const { p, px, py, R } of list) {
+      const size = p.kind === 'city' ? 18 : 15;
+      const [note, bad] = this.noteFor(p);
+      const w = Math.max(this.wide(p.name, size), note ? note.length * 8 : 0);
+      const h = size + (note ? 17 : 0);
+      const near = R + (p.dc ? 4 : 9);
+      const sides: { x: number; y: number; align: CanvasTextAlign; box: Box }[] = [
+        { x: px, y: py + near + size * 0.8, align: 'center', box: [px - w / 2, py + near, px + w / 2, py + near + h] },
+        { x: px + near, y: py + size * 0.32, align: 'left', box: [px + near, py - size / 2, px + near + w, py - size / 2 + h] },
+        { x: px - near, y: py + size * 0.32, align: 'right', box: [px - near - w, py - size / 2, px - near, py - size / 2 + h] },
+        { x: px, y: py - near - 4 - (h - size), align: 'center', box: [px - w / 2, py - near - h - 2, px + w / 2, py - near] },
+      ];
+      const was = this.spots.get(p.id)?.side;
+      let best = 0;
+      let low = 1e9;
+      sides.forEach((q, i) => {
+        // Staying put beats a slightly better spot, so names do not hop about while the map moves.
+        const c = hit(q.box) + i * 14 - (i === was ? 90 : 0);
+        if (c < low) (low = c), (best = i);
+      });
+      taken.push(sides[best].box);
+      next.set(p.id, { x: sides[best].x, y: sides[best].y, align: sides[best].align, note, bad, side: best });
+    }
+    this.spots = next;
+  }
+
+  private flow: ReturnType<typeof flowOf> | null = null;
+  /** Who is short of a good, and who makes it. */
+  rings(g: GoodId) {
+    const x = this.x;
+    const f = (this.flow = flowOf(game.sim, g));
+    const ring = (p: Place, r: number, col: string) => {
+      x.beginPath();
+      x.arc(this.sx(p.x), this.sy(p.y), this.radius(p) + r, 0, 7);
+      x.fillStyle = col + '.16)';
+      x.fill();
+      x.strokeStyle = col + '1)';
+      x.lineWidth = 1.6;
+      x.stroke();
+    };
+    const top = Math.max(1, ...f.makers.map((m) => m.a));
+    for (const m of f.makers) if (m.on) ring(m.p, 8 + 12 * (m.a / top), C.netDim);
+    for (const u of f.users) if (u.days < 1.5) ring(u.p, 6 + 20 * (1 - Math.min(1, u.days / 1.5)), C.badDim);
+  }
+
+  /** Standing orders as arcs, as wide as the crates they have moved. */
+  arcs() {
+    const g = game;
+    const c = g.sel?.kind === 'place' ? g.sim.place(g.sel.id) : null;
+    const hub = g.tool === 'connect' ? g.hub : c?.dc ? c.id : '';
+    if (g.tab !== 'routine' && !hub) return;
+    const list = g.sim.s.standing.filter((o) => !hub || g.tab === 'routine' || o.a === hub || o.b === hub);
+    const top = Math.max(1, ...list.map((o) => o.moved));
+    const x = this.x;
+    const curve = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+      const [ax, ay, bx, by] = [this.sx(a.x), this.sy(a.y), this.sx(b.x), this.sy(b.y)];
+      // Always bowed the same way, whichever end is named first.
+      const k = ax < bx || (ax === bx && ay < by) ? 0.16 : -0.16;
+      x.beginPath();
+      x.moveTo(ax, ay);
+      x.quadraticCurveTo((ax + bx) / 2 + (by - ay) * k, (ay + by) / 2 - (bx - ax) * k, bx, by);
+    };
+    for (const pass of [0, 1])
+      for (const o of list) {
+        const on = g.openOrder === o.id || (hub !== '' && (o.a === hub || o.b === hub));
+        if (+on !== pass) continue;
+        const a = g.sim.node(o.a);
+        const b = g.sim.node(o.b);
+        if (!a || !b) continue;
+        curve(a, b);
+        x.lineWidth = 1.2 + 6 * (o.moved / top);
+        x.strokeStyle = on ? C.coolDim + '.95)' : C.netDim + (o.paused ? '.2)' : '.5)');
+        if (o.paused) x.setLineDash([4, 6]);
+        x.stroke();
+        x.setLineDash([]);
+      }
+    const d = g.soDraft;
+    const a = d?.a && g.sim.node(d.a);
+    if (!a) return;
+    const b = d.b ? g.sim.node(d.b) : this.toMap(this.mouse.x, this.mouse.y);
+    if (!b) return;
+    curve(a, b);
+    x.lineWidth = 2.4;
+    x.strokeStyle = C.cool;
+    if (!d.b) x.setLineDash([7, 6]);
+    x.stroke();
+    x.setLineDash([]);
+  }
+
+  /** Name and order tags of a place. Drawn last, so that nothing covers them. */
+  names(p: Place) {
+    const x = this.x;
+    const sel = game.sel?.id === p.id;
+    const hov = game.hover?.id === p.id;
+    const at = this.spots.get(p.id);
+    if (at && (game.cam.z > 1.5 || p.kind === 'city' || sel || hov)) {
+      this.label(p.name, at.x, at.y, p.joined ? C.text : C.dim, p.kind === 'city' ? 18 : 15, 400, at.align);
+      if (at.note) this.label(at.note, at.x, at.y + 16, at.bad ? C.bad : C.text, 13, 400, at.align, MONO);
+    }
+    for (const t of this.tags) {
+      if (t.order.node !== p.id) continue;
+      const o = t.order;
+      const on = Math.abs(this.mouse.x - t.x - 11) < 12 && Math.abs(this.mouse.y - t.y - 11) < 12;
+      x.fillStyle = on ? 'rgba(36,52,60,.96)' : 'rgba(10,14,16,.9)';
+      x.fillRect(t.x, t.y, t.w, t.h);
+      x.strokeStyle = o.late ? C.bad : on ? C.cool : o.urgent ? C.text : C.hair + '.4)';
+      x.lineWidth = o.late ? 1.8 : 1;
+      x.strokeRect(t.x + 0.5, t.y + 0.5, t.w - 1, t.h - 1);
+      x.save();
+      x.translate(t.x + 3, t.y + 3);
+      x.strokeStyle = GOODS[o.good].color;
+      x.lineWidth = 1.4;
+      x.stroke(icon(o.good));
+      x.restore();
+    }
+  }
+
   place(p: Place) {
     const x = this.x;
     const px = this.sx(p.x);
     const py = this.sy(p.y);
-    if (px < -140 || py < -90 || px > this.w + 140 || py > this.h + 90) return;
+    if (px < -160 || py < -90 || px > this.w + 160 || py > this.h + 90) return;
+    const g = game;
     const city = p.kind === 'city';
-    const R = (city ? 13 : 8.5) + Math.min(7, game.cam.z * 0.35) + (p.size - 1) * 1.6;
-    const sel = game.sel?.id === p.id || game.draft?.dst === p.id || game.draft?.src === p.id;
-    const hov = game.hover?.id === p.id;
-    const col = p.joined ? C.net : C.cool;
+    const R = this.radius(p);
+    const sel = g.sel?.id === p.id || g.draft?.dst === p.id || g.draft?.src === p.id || g.soDraft?.a === p.id || g.soDraft?.b === p.id || (g.tool === 'connect' && g.hub === p.id);
+    const hov = g.hover?.id === p.id;
     const shape = (r: number) => {
       x.beginPath();
       const n = city ? 6 : 4;
@@ -572,16 +809,17 @@ export class View {
       x.closePath();
     };
     if (sel || hov) {
-      shape(R + 8 + (sel ? Math.sin(this.time * 4) * 1.5 : 0));
-      x.strokeStyle = p.joined ? C.netDim + '.55)' : 'rgba(168,210,227,.55)';
-      x.lineWidth = 1.5;
+      x.beginPath();
+      x.arc(px, py, R + 9 + (sel ? Math.sin(this.time * 4) * 1.2 : 0), 0, 7);
+      x.strokeStyle = C.coolDim + (sel ? '1)' : '.5)');
+      x.lineWidth = 1.6;
       x.stroke();
     }
     shape(R);
-    x.fillStyle = 'rgba(11,15,18,.90)';
+    x.fillStyle = 'rgba(10,14,16,.92)';
     x.fill();
-    x.strokeStyle = col;
-    x.lineWidth = p.joined ? 1.6 : 1.2;
+    x.strokeStyle = p.joined ? C.net : C.dim;
+    x.lineWidth = p.joined ? 1.7 : 1.2;
     if (!p.joined) x.setLineDash([4, 3]);
     x.stroke();
     x.setLineDash([]);
@@ -596,42 +834,22 @@ export class View {
       }
     } else {
       shape(R * 0.42);
-      x.fillStyle = p.joined ? col : 'transparent';
-      x.fill();
+      if (p.joined) {
+        x.fillStyle = C.net;
+        x.fill();
+      }
       x.stroke();
-    }
-    // Supply ring: how much of what it needs it is getting.
-    if (!p.dc) {
-      x.lineWidth = 1.6;
+      // How much of what it needs it is getting. Quiet when all is well.
       x.beginPath();
-      x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
-      x.strokeStyle = p.sat > 0.8 ? 'rgba(164,211,182,.8)' : p.sat > 0.55 ? 'rgba(233,200,116,.85)' : 'rgba(238,116,97,.9)';
+      if (p.joined) x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
+      else x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, p.trust / defOf(p.key).joinAt));
+      x.lineWidth = 1.6;
+      x.strokeStyle = !p.joined ? C.cool : p.sat > 0.72 ? C.hair + '.45)' : C.badDim + '.95)';
       x.stroke();
     }
     // A queue is the first sign that something here cannot keep up.
-    const line = game.sim.s.robots.filter((r) => r.at === p.id && r.wait.startsWith('Waiting for')).length;
-    if (line > 1 && game.cam.z > 1.7) this.label(`${line} waiting`, px + R + 34, py + 4, C.warn, 12);
-    if (game.cam.z > 1.7 || city || sel || hov) this.label(p.name, px, py + R + 20, p.joined ? C.text : '#c3d6dd', city ? 15 : 13, city ? 500 : 400);
-    // Goods it is asking for.
-    const orders = game.sim.s.orders.filter((o) => o.node === p.id);
-    if (orders.length && game.cam.z > 3) {
-      const w = 13;
-      const x0 = px - ((orders.length - 1) * w) / 2;
-      orders.forEach((o, i) => {
-        const cx = x0 + i * w;
-        const cy = py - R - 13;
-        x.beginPath();
-        x.rect(cx - 4.5, cy - 4.5, 9, 9);
-        x.fillStyle = GOODS[o.good].color;
-        x.globalAlpha *= 0.95;
-        x.fill();
-        if (o.urgent || o.late) {
-          x.strokeStyle = o.late ? C.bad : '#fff';
-          x.lineWidth = 1.3;
-          x.strokeRect(cx - 6.5, cy - 6.5, 13, 13);
-        }
-      });
-    }
+    const line = g.sim.s.robots.filter((r) => r.at === p.id && r.wait.startsWith('Waiting for')).length;
+    if (line > 1 && g.cam.z > 1.7) this.label(`${line} waiting`, px + R + 12, py - R * 0.7, C.bad, 13, 400, 'left');
   }
 
   struct(s: Struct) {
@@ -654,7 +872,7 @@ export class View {
     if (sel || hov) {
       x.beginPath();
       x.arc(px, py, r + 7, 0, 7);
-      x.strokeStyle = C.netDim + '.6)';
+      x.strokeStyle = C.coolDim + (sel ? '1)' : '.5)');
       x.lineWidth = 1.5;
       x.stroke();
     }
@@ -663,7 +881,7 @@ export class View {
     x.fillStyle = 'rgba(11,15,18,.90)';
     x.fill();
     x.lineWidth = 1.6;
-    x.strokeStyle = s.state === 'done' ? (s.cond <= 10 ? C.bad : C.net) : '#b9ccd4';
+    x.strokeStyle = s.state === 'done' ? (s.cond <= 10 || (game.lens === 'wear' && s.cond < 70) ? C.bad : C.net) : C.cool;
     if (s.state !== 'done') x.setLineDash([3, 3]);
     x.stroke();
     x.setLineDash([]);
@@ -702,11 +920,12 @@ export class View {
       const f = s.state === 'build' ? s.progress : suppliedShare(s);
       x.beginPath();
       x.arc(px, py, r + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f);
-      x.strokeStyle = s.state === 'build' ? C.good : C.warn;
+      x.strokeStyle = s.state === 'build' ? C.text : s.fix ? C.bad : C.net;
       x.lineWidth = 2.4;
       x.stroke();
     }
-    if ((game.cam.z > 7 && !s.pts && s.kind !== 'rail') || sel || hov) this.label(s.name, px, py + r + 16, C.dim, 12);
+    if (game.lens === 'wear' && s.state === 'done' && s.cond < 70) this.label(`${Math.round(s.cond)}%`, px, py - r - 7, C.bad, 13);
+    if ((game.cam.z > 16 && !s.pts && s.kind !== 'rail') || sel || hov) this.label(s.name, px, py + r + 17, C.dim, 13);
   }
 
   robots(alpha: number) {
@@ -743,39 +962,40 @@ export class View {
           x.arc(px + 6 + i * 6, py, 2, 0, 7);
           x.fill();
         }
-        if (n > 5) this.label(String(n), px + 38, py + 4, C.net, 12, 600, 'left');
+        if (n > 5) this.label(String(n), px + 38, py + 5, C.net, 13, 400, 'left');
       }
   }
 
   robot(r: Robot, px: number, py: number, sel: boolean, z: number) {
     const x = this.x;
-    const g = r.group ? game.sim.s.groups.find((q) => q.id === r.group) : null;
-    const col = r.state === 'stranded' ? C.bad : (g?.color ?? '#fff1d8');
+    const col = r.state === 'stranded' ? C.bad : C.net;
+    const full = r.cargo.length > 0;
     if (game.focusGroup && r.group !== game.focusGroup && !sel) x.globalAlpha = 0.25;
     if (r.state === 'stranded') {
       const t = (this.time * 0.8) % 1;
       x.beginPath();
       x.arc(px, py, 6 + t * 16, 0, 7);
-      x.strokeStyle = `rgba(238,116,97,${1 - t})`;
+      x.strokeStyle = `rgba(240,122,102,${1 - t})`;
       x.lineWidth = 2;
       x.stroke();
     }
     if (sel) {
       x.beginPath();
-      x.arc(px, py, 13, 0, 7);
-      x.strokeStyle = '#fff';
+      x.arc(px, py, 14, 0, 7);
+      x.strokeStyle = C.cool;
       x.lineWidth = 1.4;
       x.stroke();
     }
     if (z < 6 && !sel) {
+      // Filled when carrying something, hollow when empty.
+      const q = r.type === 'heavy' ? 3.4 : 2.7;
       x.beginPath();
-      x.arc(px, py, r.type === 'heavy' ? 3.2 : 2.5, 0, 7);
-      x.fillStyle = C.ink;
+      x.arc(px, py, q, 0, 7);
+      x.fillStyle = full ? col : C.ink;
       x.fill();
-      x.beginPath();
-      x.arc(px, py, r.type === 'heavy' ? 2.6 : 1.9, 0, 7);
-      x.fillStyle = col;
-      x.fill();
+      x.strokeStyle = full ? C.ink : col;
+      x.lineWidth = 1.2;
+      x.stroke();
       return;
     }
     const k = Math.max(0.85, Math.min(1.7, z / 13));
@@ -845,10 +1065,10 @@ export class View {
     if (r.battery < batteryCap(r) * 0.15 || r.wait) {
       x.beginPath();
       x.arc(px + 9, py - 9, 2.6, 0, 7);
-      x.fillStyle = r.wait ? C.warn : C.bad;
+      x.fillStyle = C.bad;
       x.fill();
     }
-    if (sel) this.label(r.name, px, py - 18, '#fff', 12, 600);
+    if (sel) this.label(r.name, px, py - 20, C.text, 13, 400, 'center', MONO);
   }
 
   stroke() {
@@ -901,7 +1121,7 @@ export class View {
       x.setLineDash([2, 7]);
       line([last, aim.to], 1.6, aim.state === null ? C.bad : 'rgba(255,241,216,.4)');
       x.setLineDash([]);
-      if (aim.state === null) this.label(game.tool === 'rail' ? 'Too steep for track' : 'No way through', this.sx(aim.to.x), this.sy(aim.to.y) - 14, C.bad, 13, 600);
+      if (aim.state === null) this.label(game.tool === 'rail' ? 'Too steep for track' : 'No way through', this.sx(aim.to.x), this.sy(aim.to.y) - 14, C.bad, 13);
     }
     for (const w of [s.from, ...s.ways]) {
       x.beginPath();
@@ -935,7 +1155,7 @@ export class View {
     x.stroke();
     const bt = btAt(game.sim, at.x, at.y);
     const no = game.tool === 'dc' ? centreSpot(game.sim, at.x, at.y) : '';
-    this.label(no || (bt ? 'BTs here, so crews must wait' : at.lane ? 'On a lane' : 'No lane here yet'), px, py - 14, no ? C.bad : bt || !at.lane ? C.warn : C.good, 13);
+    this.label(no || (bt ? 'BTs here, so crews must wait' : at.lane ? 'On a lane' : 'No lane here yet'), px, py - 14, no || bt || !at.lane ? C.bad : C.text, 13);
   }
 }
 

@@ -7,6 +7,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   const s = g.sim.s;
   const first = s.stats.delivered === 0;
   if (g.tool === 'edit') {
+    if (g.rejoin) return { text: 'This is a way around the trouble. Press Enter to use it, or click points to steer it' };
     if (!g.stroke) return { text: 'Click the lane where the change should begin' };
     return { text: 'Click waypoints around the trouble, then click the lane again to rejoin it' };
   }
@@ -23,28 +24,31 @@ export function coach(): { text: string; tone?: 'goal' } | null {
     if (g.finishing()) return { text: 'Click to mark out this line' };
     return { text: 'Click another base. Waypoints on the way steer the track' };
   }
-  if (g.tool === 'road') return { text: g.roadStart ? 'Click where the road should end' : g.roadPick ? 'Click where the road should start, or pave the whole lane from the panel' : 'Point at a lane to pave' };
+  if (g.tool === 'road') return { text: g.roadStart ? 'Click where the road should end' : g.roadPick ? 'Click where the road should start, or pave the whole lane below' : 'Point at a lane to pave' };
   if (g.tool === 'bridge') return { text: g.bridgePick ? 'Click to mark this crossing' : 'Point at a river' };
-  if (g.tool === 'dc') return { text: 'Choose modules on the right, then click a spot on a lane' };
+  if (g.tool === 'dc') return { text: 'Choose its modules below, then click a spot on a lane' };
   if (g.tool === 'shelter') return { text: 'Click a spot on a lane. Robots with goods that spoil will wait there while it rains' };
   if (g.tool === 'generator') return { text: 'Click a spot on or beside a lane. Robots inside the circle can recharge' };
+  if (g.tool === 'connect') return { text: 'Click a place to connect it, or to cut it off again' };
+  if (g.tool === 'target') return null;
+  if (g.soDraft) return { text: g.soDraft.a && g.soDraft.b ? 'Press Enter to set it going' : g.soDraft.a ? 'Click the place at the other end' : 'Click the two places it should run between' };
   if (first) {
     if (g.draft) {
       if (g.plan?.ok) return { text: 'The trip checks out. Press Send' };
       return null;
     }
     if (s.robots.some((r) => r.job)) return { text: 'On its way. Speed up time with 1 to 4, pause with Space' };
-    return { text: 'Tallow Farm is running short. Click its order on the left' };
+    return { text: 'Tallow Farm is running short. Click the order above it on the map' };
   }
   if (g.draft) return null;
   const joined = s.places.filter((p) => p.joined && !p.dc).length;
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
-  if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is in the Build tab', tone: 'goal' };
+  if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is under Build', tone: 'goal' };
   const def = PLACE_DEFS.find((d) => d.key === next.key)!;
-  if (joined === 2 && !s.standing.length && !g.soDraft) return { text: 'Standing orders are open. In the Standing tab, set one between Harrow and ' + s.places.find((p) => p.joined && p.key !== 'harrow')!.name };
-  if (s.standing.length && !s.robots.some((r) => r.group)) return { text: 'No robot is in the group yet. In the Fleet tab, pick some and move them to it' };
+  if (joined === 2 && !s.standing.length && !g.soDraft) return { text: 'Standing orders are open. Press T, then click Harrow and ' + s.places.find((p) => p.joined && p.key !== 'harrow')!.name };
+  if (s.standing.length && !s.robots.some((r) => r.group)) return { text: 'No robot is in the group yet. Press F, drag across some, and move them to it' };
   if (joined === 1 && next.trust > 6) return { text: `Keep supplying ${next.name}. At ${def.joinAt} trust it joins the network (now ${Math.floor(next.trust)})`, tone: 'goal' };
   const cities = s.places.filter((p) => p.joined && p.kind === 'city').length;
-  if (cities > 1 && !s.rails.length) return { text: 'Two bases are on the network. Track between them is in the Build tab', tone: 'goal' };
+  if (cities > 1 && !s.rails.length) return { text: 'Two bases are on the network. Track between them is under Build', tone: 'goal' };
   return { text: `Next: connect ${next.name}. Trust ${Math.floor(next.trust)} of ${def.joinAt}`, tone: 'goal' };
 }

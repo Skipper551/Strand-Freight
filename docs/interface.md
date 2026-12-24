@@ -71,7 +71,7 @@ Old counts come from doing the task or reading the handlers. New ones are what t
 
 ## (d) The visual system
 
-Copy the values from the top of `mock.css` (also inlined in `mock.html`).
+The values are at the top of `src/style.css`.
 
 **Type.** IBM Plex Sans Condensed and Mono, already in the project. Five sizes only: **13** labels and small figures (nothing smaller), **15** text and rows, **18** city names, units and the Send button, **24 light** titles, **28 light** main figures. Numbers that change use Mono. Labels get 0.05em spacing, sentence case. Capitals are for the title screen.
 

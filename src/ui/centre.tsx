@@ -1,12 +1,11 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
-import { baseCrew, capacity, centreCost, centreCrew, dropWorks, extend, farCrew, FIRST, holds, idleWhy, limits, MODS, MOD_IDS, removeCentre, serves, shareOf, STORE_BLOCK, total, worksNeed } from '../sim/centre';
+import { baseCrew, capacity, centreCost, centreCrew, dropWorks, extend, farCrew, FIRST, holds, idleWhy, limits, MOD_IDS, MODS, removeCentre, serves, shareOf, STORE_BLOCK, total, worksNeed } from '../sim/centre';
 import { standingOpen } from '../sim/commands';
 import { GOOD_IDS, GOODS, type GoodId } from '../sim/goods';
-import { DC_DEF } from '../sim/places';
 import type { Place } from '../sim/types';
-import { Bar, Chip, dur, many, Row } from './bits';
-import { Costs } from './works';
+import { Bar, Cause, Costs, dur, Figs, low, many, Row, Sheet, Why } from './bits';
+import { Good } from './icons';
 import { RainNote } from './wild';
 
 /** Module steppers for a centre that is about to be placed. */
@@ -14,38 +13,43 @@ export function CentreTool() {
   const g = game;
   const m = g.mods;
   return (
-    <aside class="right">
-      <button class="x" onClick={() => g.cancelTool()}>
-        Cancel
-      </button>
-      <h3>{DC_DEF.name}</h3>
-      <p class="sub">{DC_DEF.blurb} Choose its modules, then click a spot on a lane. You can add more later.</p>
-      <div class="mods">
-        {MOD_IDS.map((k) => (
-          <div key={k} title={MODS[k].blurb}>
-            <span>{MODS[k].name}</span>
-            <button aria-label={`Fewer ${MODS[k].many}`} disabled={m[k] <= MODS[k].min} onClick={() => ((m[k] -= 1), g.poke())}>
-              -
-            </button>
-            <b>{k === 'store' ? m.store * STORE_BLOCK : m[k]}</b>
-            <button aria-label={`More ${MODS[k].many}`} disabled={m[k] >= MODS[k].max} onClick={() => ((m[k] += 1), g.poke())}>
-              +
-            </button>
-          </div>
-        ))}
+    <div class="held dcs">
+      <div>
+        <h2>
+          Distribution centre <span>click a spot on a lane</span>
+        </h2>
+        <div class="mods">
+          {MOD_IDS.map((k) => (
+            <div key={k} title={MODS[k].blurb}>
+              <span>{k === 'store' ? 'Crates of storage' : MODS[k].many[0].toUpperCase() + MODS[k].many.slice(1)}</span>
+              <button aria-label={`Fewer ${MODS[k].many}`} disabled={m[k] <= MODS[k].min} onClick={() => ((m[k] -= 1), g.poke())}>
+                -
+              </button>
+              <b>{k === 'store' ? m.store * STORE_BLOCK : m[k]}</b>
+              <button aria-label={`More ${MODS[k].many}`} disabled={m[k] >= MODS[k].max} onClick={() => ((m[k] += 1), g.poke())}>
+                +
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
-      {!m.bays && <p class="note warn">Without charging bays it is not a base, so robots cannot wait or charge there.</p>}
-      <h4>Materials</h4>
-      <Costs need={centreCost(m)} />
-      <p class="note">Crew time {dur(centreCrew(m))} once everything is there.</p>
-      <button class="ghost" onClick={() => ((g.mods = { ...FIRST }), g.poke())}>
-        Back to the usual layout
-      </button>
-    </aside>
+      <div>
+        <p>
+          <Costs need={centreCost(m)} />
+        </p>
+        <p class="hint">
+          {dur(centreCrew(m))} of crew time once it is all there.
+          {!m.bays && <span class="bad"> Without charging bays robots cannot wait or charge there.</span>}
+        </p>
+        <button class="a" onClick={() => ((g.mods = { ...FIRST }), g.poke())}>
+          Back to the usual layout
+        </button>
+      </div>
+    </div>
   );
 }
 
-export function CentrePanel({ p, close }: { p: Place; close: preact.ComponentChildren }) {
+export function CentrePanel({ p }: { p: Place }) {
   const g = game;
   const sim = g.sim;
   const [pick, setPick] = useState(false);
@@ -65,35 +69,50 @@ export function CentrePanel({ p, close }: { p: Place; close: preact.ComponentChi
     g.poke();
   };
   return (
-    <aside class="right">
-      {close}
-      <h3>{p.name}</h3>
-      <p class="sub">{DC_DEF.name}. {links.length ? `Serves ${links.map((q) => q.name).join(', ')}.` : DC_DEF.blurb}</p>
+    <Sheet
+      kind="Distribution centre"
+      name={p.name}
+      foot={
+        standingOpen(sim) && (
+          <>
+            <button class="go" onClick={() => g.beginConnect(p.id)}>
+              Connect places
+            </button>
+            <button onClick={() => g.supply(p.id)}>Send supplies</button>
+          </>
+        )
+      }
+    >
+      <p class="blurb">{links.length ? `Serves ${links.map((q) => q.name).join(', ')}.` : 'It serves nobody yet. Connect the places it should keep supplied.'}</p>
       {stop.map((l) => (
-        <p key={l.mod} class="limit">
-          <b>{MODS[l.mod].name}s are the bottleneck.</b> {l.text}. <span>{l.fix}.</span>
-        </p>
+        <div key={l.mod} class="why bad">
+          <p>
+            <b>{l.mod === 'store' ? 'Storage is' : `${MODS[l.mod].many[0].toUpperCase()}${MODS[l.mod].many.slice(1)} are`} the bottleneck.</b> {l.text}. {l.fix}.
+          </p>
+          <button onClick={() => more(l.mod)}>Add {l.mod === 'store' ? 'storage' : `a ${MODS[l.mod].name.toLowerCase()}`}</button>
+        </div>
       ))}
-      {!stop.length && <p class={idle ? 'note warn' : 'note'}>{idle ? `${idle}.` : 'Nothing is holding it up.'}</p>}
+      {!stop.length && idle && links.length > 0 && <Cause a={{ tone: 'warn', text: 'Nothing to pass on', fix: idle }} />}
       {far && (
-        <p class="note warn">
-          {far}.{' '}
+        <div class="why warn">
+          <p>
+            <b>Its robots wait far away.</b> {far}.
+          </p>
           <button
-            class="link"
             onClick={() => {
               const q = baseCrew(sim, p);
               g.say(`${q.name} has ${sim.s.robots.filter((r) => r.group === q.id).length} robots and waits here`, 'good');
-              g.tab = 'routine';
               g.poke();
             }}
           >
             Base a crew here
           </button>
-        </p>
+        </div>
       )}
-      <h4>
-        Modules <em>in use, last half day</em>
-      </h4>
+      {!stop.length && !idle && <Why id={p.id} />}
+      <h3>
+        Capacity <span>in use, last half day</span>
+      </h3>
       {MOD_IDS.map((k) => {
         const n = k === 'store' ? cap : p[k];
         const busy = k === 'store' ? have / cap : (p.flow?.[k].busy ?? 0);
@@ -101,117 +120,121 @@ export function CentrePanel({ p, close }: { p: Place; close: preact.ComponentChi
         const plus = dc.works?.mods[k] ?? 0;
         const cost = MODS[k].cost;
         return (
-          <div key={k} class="modrow" title={MODS[k].blurb}>
+          <div key={k} class={`modrow ${busy > 0.9 || wait > 0.6 ? 'low' : ''}`} title={MODS[k].blurb}>
+            <b>{n}</b>
             <span>
-              <b>{n}</b> {k === 'store' ? 'crate storage' : n === 1 ? MODS[k].name.toLowerCase() : MODS[k].many}
-              {plus > 0 && <i> +{k === 'store' ? plus * STORE_BLOCK : plus} on order</i>}
+              {k === 'store' ? 'crates of storage' : n === 1 ? MODS[k].name.toLowerCase() : MODS[k].many}
+              {plus > 0 && <em> +{k === 'store' ? plus * STORE_BLOCK : plus}</em>}
             </span>
-            <Bar v={busy} tone={busy > 0.9 ? 'bad' : busy > 0.7 ? 'warn' : 'net'} />
-            <em class={wait > 0.6 ? 'warn' : ''}>{k === 'store' ? `${Math.floor(have)} in` : wait > 0.05 ? `${wait.toFixed(1)} wait` : `${Math.round(busy * 100)}%`}</em>
-            <button title={`Add one: ${(Object.keys(cost) as GoodId[]).map((c) => `${cost[c]} ${GOODS[c].name.toLowerCase()}`).join(', ')}`} aria-label={`Add a ${MODS[k].name.toLowerCase()}`} onClick={() => more(k)}>
+            <Bar v={busy} tone={busy > 0.9 ? 'bad' : 'net'} />
+            <span class="r">{k === 'store' ? `${Math.floor(have)} in` : wait > 0.05 ? `${wait.toFixed(1)} wait` : `${Math.round(busy * 100)}%`}</span>
+            <button title={`Add one: ${(Object.keys(cost) as GoodId[]).map((c) => `${cost[c]} ${low(c)}`).join(', ')}`} aria-label={`Add a ${MODS[k].name.toLowerCase()}`} onClick={() => more(k)}>
               +
             </button>
           </div>
         );
       })}
       {dc.works && (
-        <div class="needs">
-          <p class="note">
-            {dc.works.progress > 0
-              ? `The crew is building the extension, ${Math.floor(dc.works.progress * 100)}% done.`
-              : 'The extension starts once these are here. They come out of its own stock first, then with whatever is hauled in.'}
-          </p>
+        <>
+          <h3>
+            Extension <span>{dc.works.progress > 0 ? `${Math.floor(dc.works.progress * 100)}% built` : 'from its own stock first'}</span>
+          </h3>
+          {dc.works.progress > 0 && <Bar v={dc.works.progress} tone="net" />}
           {dc.works.progress === 0 &&
             (Object.keys(dc.works.need) as GoodId[]).map((k) => (
-              <button key={k} disabled={!worksNeed(p, k)} onClick={() => g.openDraft(p.id, k, worksNeed(p, k))}>
-                <Chip g={k} />
-                <span class="v">
+              <button key={k} class="stock mat" disabled={!worksNeed(p, k)} onClick={() => g.openDraft(p.id, k, worksNeed(p, k))}>
+                <Good g={k} />
+                <span>{GOODS[k].name}</span>
+                <Bar v={(dc.works!.got[k] ?? 0) / dc.works!.need[k]!} tone="net" way={sim.due(p.id, k) / dc.works!.need[k]!} />
+                <b>
                   {Math.floor(dc.works!.got[k] ?? 0)}/{dc.works!.need[k]}
-                  {sim.due(p.id, k) > 0 && <i> +{sim.due(p.id, k)}</i>}
-                </span>
-                <em>{worksNeed(p, k) ? 'Send' : 'done'}</em>
+                </b>
+                <span class="r">{worksNeed(p, k) ? 'Send' : 'all here'}</span>
               </button>
             ))}
           {dc.works.progress === 0 && (
-            <button class="ghost" onClick={() => (dropWorks(p), sim.recount(), g.poke())}>
+            <button class="a" onClick={() => (dropWorks(p), sim.recount(), g.poke())}>
               Cancel the extension
             </button>
           )}
+        </>
+      )}
+      <h3>
+        On the shelves{' '}
+        <button class="a" onClick={() => setPick(!pick)}>
+          {pick ? 'Done' : dc.hold ? 'your pick' : 'what its places use'}
+        </button>
+      </h3>
+      {pick && (
+        <div class="picks">
+          <button class={!dc.hold ? 'on' : ''} onClick={() => ((dc.hold = dc.hold ? null : [...hold]), sim.links(), g.poke())}>
+            Whatever its places use
+          </button>
+          <div>
+            {GOOD_IDS.map((k) => (
+              <button
+                key={k}
+                class={hold.includes(k) ? 'on' : ''}
+                title={GOODS[k].name}
+                aria-label={GOODS[k].name}
+                aria-pressed={hold.includes(k)}
+                onClick={() => {
+                  dc.hold = hold.includes(k) ? hold.filter((q) => q !== k) : [...hold, k];
+                  sim.links();
+                  g.poke();
+                }}
+              >
+                <Good g={k} />
+              </button>
+            ))}
+          </div>
+          <p class="hint">Storage is split evenly between the goods it keeps.</p>
         </div>
       )}
-      <h4>
-        On the shelves <em>{dc.hold ? 'your pick' : 'follows what it serves'}</em>
-      </h4>
       {shown.map((k) => {
         const n = p.stock[k] ?? 0;
         const aim = shareOf(sim, p, k);
         const way = sim.due(p.id, k);
         return (
-          <div key={k} class="stockrow">
-            <Chip g={k} />
-            <span class="v">
+          <button key={k} class="stock mk" title={`See ${low(k)} across the network`} onClick={() => g.select({ kind: 'good', id: k })}>
+            <Good g={k} />
+            <span>{GOODS[k].name}</span>
+            <Bar v={aim ? n / aim : 1} tone={aim ? 'net' : 'bad'} way={aim ? way / aim : 0} />
+            <b>
               {Math.floor(n)}
-              {way > 0 && <i> +{way}</i>}
-            </span>
-            <Bar v={aim ? n / aim : 1} tone={aim ? undefined : 'bad'} />
-            <em class={aim ? '' : 'warn'}>{aim ? `of ${aim}` : 'not kept'}</em>
-          </div>
+              {way > 0 && <em>+{Math.round(way)}</em>}
+            </b>
+            <span class="r">{aim ? `of ${aim}` : 'not kept'}</span>
+          </button>
         );
       })}
-      {!shown.length && <p class="note">Nothing yet.</p>}
-      <button class="ghost" onClick={() => setPick(!pick)}>
-        {pick ? 'Done choosing' : 'Choose what it keeps'}
-      </button>
-      {pick && (
-        <div class="picks">
-          <label class="tick">
-            <input type="checkbox" checked={!dc.hold} onChange={() => ((dc.hold = dc.hold ? null : [...hold]), sim.links(), g.poke())} /> Follow what the places it serves use
-          </label>
-          {GOOD_IDS.map((k) => (
-            <label key={k} class="tick">
-              <input
-                type="checkbox"
-                checked={hold.includes(k)}
-                onChange={() => {
-                  dc.hold = hold.includes(k) ? hold.filter((q) => q !== k) : [...hold, k];
-                  sim.links();
-                  g.poke();
-                }}
-              />{' '}
-              {GOODS[k].name}
-            </label>
-          ))}
-          <p class="note">Storage is split evenly between the goods it keeps.</p>
-        </div>
-      )}
-      <h4>Traffic</h4>
-      <Row k="Robots here">{here.length}</Row>
-      {standingOpen(sim) && (
-        <div class="pair">
-          <button class="ghost" onClick={() => g.openStanding('p0', p.id)}>
-            Standing order in
-          </button>
-          <button class="ghost" onClick={() => g.openStanding(p.id)}>
-            Standing order out
-          </button>
-        </div>
-      )}
-      <button class="ghost" onClick={() => (g.useTool('rail'), g.tool === 'rail' && g.railTo(p.id))}>
-        Lay track from here
-      </button>
+      {!shown.length && <p class="hint">Nothing yet.</p>}
+      <Figs
+        list={[
+          { v: String(here.length), k: 'robots here' },
+          { v: String(links.length), k: 'places served' },
+          { v: `${Math.round((have / cap) * 100)}%`, k: 'full', bad: have / cap > 0.95 },
+        ]}
+      />
       <RainNote x={p.x} y={p.y} />
-      <button
-        class="ghost"
-        onClick={() => {
-          if (have >= 1 && !confirm(`Take down ${p.name}? The ${many(Math.floor(have), 'crate')} inside go with it.`)) return;
-          const e = removeCentre(sim, p.id);
-          if (e) return g.say(e, 'bad');
-          g.select(null);
-          g.poke();
-        }}
-      >
-        Take it down
-      </button>
-    </aside>
+      <Row k="Track">
+        <button class="a" onClick={() => (g.useTool('rail'), g.tool === 'rail' && g.railTo(p.id))}>
+          Lay track from here
+        </button>
+      </Row>
+      <Row k="No longer needed">
+        <button
+          class="a"
+          onClick={() => {
+            if (have >= 1 && !confirm(`Take down ${p.name}? The ${many(Math.floor(have), 'crate')} inside go with it.`)) return;
+            const e = removeCentre(sim, p.id);
+            if (e) return g.say(e, 'bad');
+            g.select(null);
+          }}
+        >
+          Take it down
+        </button>
+      </Row>
+    </Sheet>
   );
 }

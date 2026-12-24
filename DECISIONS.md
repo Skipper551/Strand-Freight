@@ -73,3 +73,14 @@ Newest last. Each entry is a call made without asking, and why.
 40. **Routes never cut a corner past ground they cannot cross.** The test for wheeled routes caught one on the new map.
 41. **The interface is being rebuilt,** asked for by the user. A fresh reviewer judged it in a browser and proposed a
     new one, kept in docs/interface.md. The map stays the main thing, panels open on request, and problems get buttons.
+42. **The map stays still when panels open.** The proposal wanted the view to glide to the middle of the uncovered part
+    each time. That moves the ground under the pointer, so only opening a trip or an alert moves the view, and a click
+    on something under a panel moves it just far enough to be seen.
+43. **Colours mean one thing each.** Gold is cargo and the network, ice is what is chosen or on its way, coral is
+    trouble. Green and yellow are gone, so the only warm red on screen is something to deal with.
+44. **Every alert that can be fixed carries the fix as a button.** Camps that rob are one alert, and so is a good that
+    runs short everywhere. A way around a camp is only offered when a robot can walk it.
+45. **E sends supplies,** not D as proposed, because W, A, S and D move the map.
+46. **The robot drawing is done here** and not in stage 6, because the robot panel was being rebuilt anyway. It shows
+    the load by weight and goods, the battery in ten cells, and worn legs. A robot has one condition figure, so which
+    leg shows wear first comes from its id.

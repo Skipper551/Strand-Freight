@@ -22,7 +22,9 @@ try {
   await p.click('text=New network');
   await p.waitForTimeout(3200);
   await p.screenshot({ path: 'shots/2-start.png' });
-  await p.click('.card >> nth=0');
+  // The order above the first settlement, clicked on the map.
+  const tag = await p.evaluate(() => view.tags.map((t) => [t.x + 11, t.y + 11])[0]);
+  await p.mouse.click(...tag);
   await p.waitForTimeout(1200);
   const at = (id) => p.evaluate((q) => { const l = game.locate(q); return [view.sx(l.x), view.sy(l.y)]; }, id);
   const [x0, y0] = await at(await p.evaluate(() => game.draft.src));
@@ -36,7 +38,7 @@ try {
   await p.mouse.click(x1, y1);
   await p.waitForTimeout(500);
   await p.screenshot({ path: 'shots/4-plan.png' });
-  await p.click('.send');
+  await p.keyboard.press('Enter');
   await p.waitForTimeout(6000);
   await p.screenshot({ path: 'shots/5-moving.png' });
   await p.keyboard.press('4');

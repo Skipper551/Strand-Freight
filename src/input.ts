@@ -1,6 +1,28 @@
-import { game, SPEEDS, type Sel } from './game';
+import { game, SPEEDS, type Sel, type Tab, type Tool } from './game';
 import type { View } from './render/view';
 import { wake } from './ui/audio';
+
+const TABS: Record<string, Tab> = { o: 'orders', f: 'fleet', t: 'routine', l: 'log' };
+const TOOL_KEYS: Record<string, Tool> = { r: 'draw', g: 'generator', h: 'shelter', p: 'road', j: 'bridge', c: 'dc', k: 'rail' };
+/** Single letter keys. W, A, S and D stay free for moving the map. */
+function command(k: string): boolean {
+  if (TABS[k]) return game.toggleTab(TABS[k]), true;
+  if (TOOL_KEYS[k]) return game.useTool(TOOL_KEYS[k]), true;
+  switch (k) {
+    case 'b':
+      return game.toggleBuild(), true;
+    case 'n':
+      return game.nextSignal(), true;
+    case 'm':
+      return (game.menu = !game.menu), game.poke(), true;
+    case 'e':
+      if (game.sel?.kind === 'place') game.supply(game.sel.id);
+      return true;
+    case 'v':
+      return game.toggleFollow(), true;
+  }
+  return false;
+}
 
 export function bindInput(c: HTMLCanvasElement, view: View) {
   let mode: 'none' | 'pan' = 'none';
@@ -42,17 +64,25 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     return best;
   };
 
+  const tagAt = (x: number, y: number) => (game.draft || game.tool !== 'none' || game.soDraft ? null : view.tags.find((t) => x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) ?? null);
+  const placeAt = (x: number, y: number) => {
+    const m = view.toMap(x, y);
+    return game.sim.s.places.find((p) => Math.hypot(p.x - m.x, p.y - m.y) < 26 / game.cam.z) ?? null;
+  };
+
   // Drop-downs keep the keyboard after use otherwise, and the speed keys stop working.
   addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.tagName === 'SELECT' || (t as HTMLInputElement).type === 'checkbox') t.blur();
   });
+  // The same goes for buttons, or Enter would press the last one clicked instead of confirming.
+  addEventListener('click', (e) => e.detail > 0 && (e.target as HTMLElement).closest('button')?.blur());
   // A tool panel must not hide the ground being pointed at.
   addEventListener('pointermove', (e) => {
-    const p = document.querySelector('.right.see');
+    const p = document.querySelector('.tray.see');
     if (!p) return;
     const b = p.getBoundingClientRect();
-    p.classList.toggle('away', e.target === c && e.clientX > b.left && e.clientY < b.bottom && e.clientY > b.top);
+    p.classList.toggle('away', e.target === c && e.clientX > b.left && e.clientX < b.right && e.clientY > b.top);
   });
   c.addEventListener('contextmenu', (e) => e.preventDefault());
   c.addEventListener('pointerdown', (e) => {
@@ -76,6 +106,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
         game.cam.x -= dx / game.cam.z;
         game.cam.y -= dy / game.cam.z;
         game.camTo = null;
+        game.follow = '';
         view.clamp();
       }
       px = e.clientX;
@@ -83,15 +114,25 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     } else if (game.screen === 'play') {
       if (game.stroke) game.aimAt(m.x, m.y);
       else if (game.tool === 'road' || game.tool === 'bridge') game.toolMove(m.x, m.y);
-      const h = game.tool === 'none' ? pick(e.clientX, e.clientY) : null;
+      const tag = tagAt(e.clientX, e.clientY);
+      const places = game.tool === 'connect' || game.tool === 'target' || !!game.soDraft || (game.draft && game.tool === 'none');
+      const at = places ? placeAt(e.clientX, e.clientY) : null;
+      const h: Sel = tag ? null : places ? at && { kind: 'place', id: at.id } : game.tool === 'none' ? pick(e.clientX, e.clientY) : null;
       if (h?.id !== game.hover?.id) game.hover = h;
-      c.style.cursor = game.tool === 'none' ? (h ? 'pointer' : 'grab') : 'crosshair';
+      c.style.cursor = tag || h ? 'pointer' : game.tool === 'none' ? 'grab' : 'crosshair';
     }
   });
   const up = (e: PointerEvent) => {
     if (mode === 'pan' && moved <= 4 && e.button === 0 && game.screen === 'play') {
       const m = view.toMap(e.clientX, e.clientY);
-      if (game.tool === 'none') game.select(pick(e.clientX, e.clientY));
+      const tag = tagAt(e.clientX, e.clientY);
+      const at = placeAt(e.clientX, e.clientY);
+      if (tag) game.openOrderCard(tag.order);
+      else if (game.tool === 'connect') at && game.toggleLink(at.id);
+      else if (game.tool === 'target') at ? game.sendRobot(at.id) : game.say('Click a place for it to go to');
+      else if (game.soDraft && at) game.pickEnd(at.id);
+      else if (game.draft && game.tool === 'none') at && game.setSource(at.id);
+      else if (game.tool === 'none') game.select(pick(e.clientX, e.clientY));
       else if (game.tool === 'draw' || game.tool === 'edit' || game.tool === 'rail') game.clickAt(m.x, m.y);
       else game.placeAt(m.x, m.y);
     }
@@ -113,6 +154,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
         game.cam.x += e.deltaX / game.cam.z;
         game.cam.y += e.deltaY / game.cam.z;
         game.camTo = null;
+        game.follow = '';
         view.clamp();
       }
     },
@@ -123,6 +165,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     if (game.screen !== 'play') return;
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT') return;
+    if (t.tagName === 'BUTTON' && (e.key === 'Enter' || e.code === 'Space')) return;
     if (e.metaKey || e.ctrlKey) {
       if (e.key === 'z') {
         e.preventDefault();
@@ -137,16 +180,10 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     }
     const n = '1234'.indexOf(e.key);
     if (n >= 0) return game.setSpeed(SPEEDS[n + 1]);
-    if (e.key === 'Escape') {
-      if (game.menu || game.help) (game.menu = game.help = false), game.poke();
-      else if (game.stroke) game.undoStroke();
-      else if (game.tool !== 'none') game.cancelTool();
-      else game.select(null);
-      return;
-    }
+    if (e.key === 'Escape') return game.back();
     if (e.key === 'Backspace' && game.stroke) return game.undoStroke();
-    if (e.key === 'Enter' && game.draft) return game.send();
-    if (e.key === 'r' || e.key === 'R') return game.tool === 'draw' ? game.cancelTool() : game.beginDraw();
+    if (e.key === 'Enter') return game.confirm();
+    if (!e.repeat && !e.altKey && command(e.key.toLowerCase())) return;
     if (e.key === '+' || e.key === '=') return view.zoomAt(innerWidth / 2, innerHeight / 2, 1.3);
     if (e.key === '-') return view.zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.3);
     keys.add(e.code);
@@ -164,6 +201,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
       game.cam.x += dx * d;
       game.cam.y += dy * d;
       game.camTo = null;
+      game.follow = '';
       view.clamp();
     }
     requestAnimationFrame(glide);
