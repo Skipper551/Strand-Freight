@@ -1,7 +1,7 @@
 import { placeStruct } from './build';
 import { haul } from './dispatch';
 import { resample } from './lanes';
-import { cancelJob, isFree, resume, sendHome } from './robots';
+import { cancelJob, isFree, resume, sendHome, startRescue } from './robots';
 import { batteryCap, ROBOTS } from './robotTypes';
 import { canAfford, type Sim } from './sim';
 import { Ground, inMap } from './terrain';
@@ -47,7 +47,7 @@ const endName = (sim: Sim, s: Snap) => (s.node ? sim.nameOf(s.node) : (sim.lane(
 
 export function addLane(sim: Sim, raw: { x: number; y: number }[], from: Snap, to: Snap): Lane {
   const line = [{ x: from.x, y: from.y }, ...raw, { x: to.x, y: to.y }];
-  const { pts, step } = resample(line);
+  const { pts, step } = resample(line, 0);
   const l: Lane = { id: sim.id('l'), name: `${endName(sim, from)} to ${endName(sim, to)}`, pts, step, closed: false, retired: false };
   sim.s.lanes.push(l);
   sim.refresh();
@@ -70,7 +70,7 @@ export function spliceLane(sim: Sim, id: string, raw: { x: number; y: number }[]
   for (let i = 0; i <= ia; i++) full.push(at(i));
   full.push(...line);
   for (let i = ib; i < n; i++) full.push(at(i));
-  const { pts, step } = resample(full, 1);
+  const { pts, step } = resample(full, 0);
   const l: Lane = { ...old, id: sim.id('l'), pts, step };
   old.retired = true;
   sim.s.lanes.push(l);
@@ -116,6 +116,16 @@ export function recall(sim: Sim, rid: string): string {
   return '';
 }
 
+/** Sends the closest free robot that can manage it to a stranded one. */
+export function rescue(sim: Sim, tid: string): string {
+  const t = sim.robot(tid);
+  if (!t || t.state !== 'stranded') return 'It does not need help';
+  const free = sim.s.robots.filter(isFree).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y));
+  if (!free.length) return 'No robot is free to go';
+  for (const r of free) if (startRescue(sim, r, t)) return '';
+  return 'No free robot can get there and back on its battery';
+}
+
 export function setKit(sim: Sim, rid: string, spare: boolean, cover: boolean): string {
   const r = sim.robot(rid);
   if (!r) return 'No such robot';
@@ -127,7 +137,7 @@ export function setKit(sim: Sim, rid: string, spare: boolean, cover: boolean): s
   return '';
 }
 
-export function assemble(sim: Sim, place: string, type: RobotType): string {
+export function assemble(sim: Sim, place: string, type: RobotType, group: string | null = null): string {
   const p = sim.place(place);
   if (!p || p.kind !== 'city' || !p.joined) return 'Robots are built at bases';
   const queued = sim.s.places.reduce((n, q) => n + q.yard.length, 0);
@@ -135,7 +145,7 @@ export function assemble(sim: Sim, place: string, type: RobotType): string {
   const cost = ROBOTS[type].cost;
   if (!canAfford(p, cost)) return `Not enough materials in stock at ${p.name}`;
   for (const g of Object.keys(cost) as GoodId[]) p.stock[g]! -= cost[g]!;
-  p.yard.push({ type, done: 0, total: ROBOTS[type].build });
+  p.yard.push({ type, done: 0, total: ROBOTS[type].build, group });
   return '';
 }
 
@@ -179,8 +189,20 @@ export function removeGroup(sim: Sim, gid: string) {
   sim.s.standing = sim.s.standing.filter((s) => s.group !== gid);
   for (const r of sim.s.robots) if (r.group === gid) r.group = null;
 }
-export function addStanding(sim: Sim, a: string, b: string, group: string, good: GoodId | null = null, both = true): Standing {
-  const s: Standing = { id: sim.id('q'), a, b, good, both, group, priority: 2, level: 1, paused: false, moved: 0, note: '' };
+/** Crates a place must have taken by hand before it accepts regular traffic. */
+export const KNOWN_AT = 20;
+export const knows = (sim: Sim, id: string) => {
+  const p = sim.place(id);
+  return !!p && (p.joined || p.received >= KNOWN_AT);
+};
+export const standingOpen = (sim: Sim) => sim.s.places.filter((p) => p.joined).length > 1;
+
+export function addStanding(sim: Sim, a: string, b: string, group: string, good: GoodId | null = null, both = true): Standing | string {
+  if (!standingOpen(sim)) return 'Standing orders open up once a first settlement joins the network';
+  if (a === b) return 'Pick two different places';
+  for (const id of [a, b]) if (!knows(sim, id)) return `${sim.nameOf(id)} takes regular traffic after ${KNOWN_AT} crates delivered by hand (now ${Math.floor(sim.place(id)?.received ?? 0)})`;
+  if (sim.s.standing.some((q) => q.group === group && q.good === good && ((q.a === a && q.b === b) || (q.both && both && q.a === b && q.b === a)))) return 'That standing order already exists';
+  const s: Standing = { id: sim.id('q'), a, b, good, both, group, priority: 2, level: 1, paused: false, moved: 0, note: 'Waiting for a free robot' };
   sim.s.standing.push(s);
   return s;
 }

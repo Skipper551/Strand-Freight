@@ -1,4 +1,4 @@
-import { BASE_RATE, buildGraph, GEN_RADIUS, type Graph } from './graph';
+import { BASE_RATE, buildGraph, GEN_RADIUS, SITE_REACH, type Graph } from './graph';
 import { GOODS, type GoodId, type Stock } from './goods';
 import { laneGeo, type LaneGeo } from './lanes';
 import { PLACE_DEFS } from './places';
@@ -118,7 +118,7 @@ export class Sim {
       charge: p.kind === 'city' && p.joined ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
     }));
     for (const s of this.s.structs)
-      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: 2.6, charge: 0, docks: 2, kind: 'site' });
+      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: SITE_REACH, charge: 0, docks: 2, kind: 'site' });
     return (this._nodes = out);
   }
   node(id: string) {
@@ -288,7 +288,7 @@ export function newGame(seed: number): Sim {
     id: `p${i}`, key: d.key, name: d.name, kind: d.kind, x: terrain.sites[i].x, y: terrain.sites[i].y,
     size: 1, trust: i === 0 ? 45 : 5, joined: i === 0, stock: initialStock(d, i === 0), fill: {}, sat: 0.6,
     effects: [], docks: d.kind === 'city' ? 6 : 3, bays: d.kind === 'city' ? 6 : 0, benches: d.kind === 'city' ? 2 : 0,
-    yard: [], received: 0, sizeHist: [],
+    yard: [], auto: null, received: 0, sizeHist: [],
   }));
   const s: State = {
     v: 1, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],

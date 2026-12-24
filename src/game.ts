@@ -1,11 +1,13 @@
-import { addLane, buildAt, sendHaul, snapTo, spliceLane, type Snap } from './sim/commands';
-import { planTrip, type TripPlan } from './sim/dispatch';
+import { addGroup, addLane, addStanding, buildAt, knows, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
+import { pack, planTrip, rankSources, type TripPlan } from './sim/dispatch';
 import { laneAccess, surveyLine, surveyLegs, type Survey } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
 import { resample } from './sim/lanes';
 import { isFree } from './sim/robots';
 import { batteryCap, payload, ROBOTS } from './sim/robotTypes';
+import { robotCost, RouteField, smoothRoute, type Pt } from './sim/route';
 import { deserialize, serialize } from './sim/save';
+import { SITE_REACH } from './sim/graph';
 import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
 import type { Item, Robot, RobotType } from './sim/types';
@@ -13,22 +15,26 @@ import { sfx } from './ui/audio';
 
 export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane'; id: string } | null;
 export type Tool = 'none' | 'draw' | 'edit' | 'generator';
-export type Tab = 'orders' | 'fleet' | 'build' | 'log';
+export type Tab = 'orders' | 'fleet' | 'routine' | 'build' | 'log';
 
 export interface Draft {
   dst: string;
   src: string | null;
-  good: GoodId;
+  /** null sends a mixed load of whatever is most needed */
+  good: GoodId | null;
   qty: number;
   robot: string | null;
   order?: string;
 }
+/** A lane being laid out: fixed waypoints, and the router's line between them. */
 export interface Stroke {
   from: Snap;
-  pts: { x: number; y: number }[];
-  /** index where each stroke began, for undo */
-  marks: number[];
-  end: Snap | null;
+  ways: Snap[];
+  /** routed line for each finished stretch */
+  legs: Pt[][];
+  field: RouteField;
+  /** where the cursor is, and the way there from the last waypoint */
+  aim: { to: Snap; path: Pt[] | null; state: 'ok' | 'wait' | null } | null;
 }
 
 const KEY = 'strand-freight.save';
@@ -50,7 +56,13 @@ class Game {
   strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number } | null = null;
   /** lane being partly redrawn */
   editLane: string | null = null;
+  laneType: RobotType = 'light';
   hover: Sel = null;
+  /** group whose robots stand out on the map */
+  focusGroup: string | null = null;
+  /** ends of a standing order being set up */
+  soDraft: { a: string; b: string; good: GoodId | ''; group: string; both: boolean } | null = null;
+  picked = new Set<string>();
   toast: { text: string; tone: 'info' | 'bad' | 'good'; at: number } | null = null;
   help = false;
   menu = false;
@@ -135,6 +147,9 @@ class Game {
     this.stroke = null;
     this.plan = null;
     this.menu = false;
+    this.focusGroup = null;
+    this.soDraft = null;
+    this.picked.clear();
     this.tab = 'orders';
     const h = sim.s.places[0];
     this.cam = { x: h.x + 16, y: h.y, z: 13 };
@@ -202,16 +217,11 @@ class Game {
 
   // Dispatching ---------------------------------------------------------------------------------
 
-  sourcesFor(dst: string, g: GoodId) {
-    const s = this.sim;
-    const d = s.node(dst);
-    if (!d) return [];
-    return s.s.places
-      .filter((p) => p.id !== dst && p.joined && s.spare(p.id, g) >= 1)
-      .sort((a, b) => Math.hypot(a.x - d.x, a.y - d.y) - Math.hypot(b.x - d.x, b.y - d.y));
+  sourcesFor(dst: string, g: GoodId | null, qty = 1) {
+    return rankSources(this.sim, dst, g, qty).map((id) => this.sim.place(id)!);
   }
-  openDraft(dst: string, good: GoodId, qty: number, order?: string) {
-    const src = this.sourcesFor(dst, good)[0]?.id ?? null;
+  openDraft(dst: string, good: GoodId | null, qty: number, order?: string) {
+    const src = this.sourcesFor(dst, good, qty)[0]?.id ?? null;
     this.draft = { dst, src, good, qty: Math.max(1, Math.ceil(qty)), robot: null, order };
     this.sel = null;
     this.cancelTool();
@@ -219,7 +229,7 @@ class Game {
     this.fit();
     this.replan();
     this.frame();
-    if (this.needsLane()) this.beginDraw();
+    if (this.needsLane() && this.draft.robot) this.beginDraw();
     sfx('pick');
     this.poke();
   }
@@ -229,7 +239,7 @@ class Game {
     const a = d?.src && this.locate(d.src);
     const b = d && this.locate(d.dst);
     if (!a || !b) return;
-    const z = Math.min(this.cam.z, Math.max(2.4, Math.min((innerWidth - 760) / (Math.abs(a.x - b.x) + 14), (innerHeight - 220) / (Math.abs(a.y - b.y) + 14))));
+    const z = Math.min(this.cam.z, Math.max(2.4, Math.min((innerWidth - 700) / (Math.abs(a.x - b.x) + 14), (innerHeight - 220) / (Math.abs(a.y - b.y) + 14))));
     this.camTo = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z };
   }
   freeRobots(): Robot[] {
@@ -239,17 +249,38 @@ class Game {
     const d = this.draft!;
     const src = d.src && this.sim.node(d.src);
     if (!src) return null;
-    const kg = d.qty * GOODS[d.good].kg;
+    const kg = d.good ? d.qty * GOODS[d.good].kg : 200;
     const free = this.freeRobots().filter((r) => !r.group);
     const pool = free.length ? free : this.freeRobots();
     const score = (r: Robot) =>
       Math.hypot(r.x - src.x, r.y - src.y) + (payload(r) < kg ? 12 * (kg / payload(r)) : 0) + (1 - r.battery / batteryCap(r)) * 25 + ROBOTS[r.type].capacity / 40;
     return pool.sort((a, b) => score(a) - score(b))[0]?.id ?? null;
   }
+  openStanding(a?: string, b?: string, good: GoodId | '' = '') {
+    const sim = this.sim;
+    const j = sim.s.places.filter((p) => knows(sim, p.id));
+    if (!standingOpen(sim)) return this.say('Standing orders open up once a first settlement joins the network');
+    if (!sim.s.groups.length) addGroup(sim, 'Couriers');
+    const from = a ?? j[0].id;
+    this.soDraft = { a: from, b: b ?? j.find((p) => p.id !== from)!.id, good, group: sim.s.groups[0].id, both: !good };
+    this.tab = 'routine';
+    this.draft = null;
+    this.cancelTool();
+  }
+  confirmStanding() {
+    const d = this.soDraft;
+    if (!d) return;
+    const r = addStanding(this.sim, d.a, d.b, d.group, d.good || null, d.both);
+    if (typeof r === 'string') return this.say(r, 'bad');
+    this.soDraft = null;
+    sfx('lane');
+    const idle = this.sim.s.robots.filter((q) => q.group === d.group).length;
+    this.say(idle ? 'Standing order set. The group will keep it going' : 'Standing order set. Now put some robots in the group, in the Fleet tab', 'good');
+  }
   /** Keeps the amount within what the source has and the robot can lift. */
   fit() {
     const d = this.draft;
-    if (!d) return;
+    if (!d?.good) return;
     const r = d.robot ? this.sim.robot(d.robot) : null;
     const lift = r ? Math.floor(payload(r) / GOODS[d.good].kg) : 999;
     const have = d.src ? this.sim.spare(d.src, d.good) : 0;
@@ -257,11 +288,16 @@ class Game {
   }
   maxQty() {
     const d = this.draft!;
+    if (!d.good) return 1;
     const r = d.robot ? this.sim.robot(d.robot) : null;
     return Math.max(1, Math.min(r ? Math.floor(payload(r) / GOODS[d.good].kg) : 99, d.src ? this.sim.spare(d.src, d.good) : 1));
   }
   items(): Item[] {
-    return this.draft ? [{ good: this.draft.good, qty: this.draft.qty }] : [];
+    const d = this.draft;
+    if (!d) return [];
+    if (d.good) return [{ good: d.good, qty: d.qty }];
+    const r = d.robot ? this.sim.robot(d.robot) : null;
+    return r && d.src ? pack(this.sim, r, d.src, d.dst, null).items : [];
   }
   replan() {
     const d = this.draft;
@@ -269,7 +305,7 @@ class Game {
     this.planSurvey = null;
     if (!d || !d.src || !d.robot) return;
     const r = this.sim.robot(d.robot);
-    if (!r) return;
+    if (!r || !this.items().length) return;
     this.plan = planTrip(this.sim, r, d.src, d.dst, this.items());
     if (this.plan.toDst) this.planSurvey = surveyLegs(this.sim, r, this.plan.toDst.legs, kgOf(this.items()) / payload(r));
   }
@@ -305,17 +341,32 @@ class Game {
     this.say(`${r.name} is on its way`, 'good');
     this.draft = null;
     this.plan = null;
-    this.sel = { kind: 'robot', id: r.id };
+    this.sel = null;
     this.poke();
   }
 
-  // Drawing -------------------------------------------------------------------------------------
+  // Laying out lanes ----------------------------------------------------------------------------
 
+  /** Robot type the router plans for: the one being sent, or the one picked in the panel. */
+  routeType(): RobotType {
+    const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
+    return r?.type ?? this.laneType;
+  }
+  setLaneType(t: RobotType) {
+    this.laneType = t;
+    this.reroute();
+  }
+  private cost() {
+    return robotCost(this.sim, this.routeType());
+  }
   beginDraw() {
     this.tool = 'draw';
     this.stroke = null;
     this.strokeInfo = null;
     this.editLane = null;
+    // With an order open the start is known, so the first click can already be the destination.
+    const src = this.draft?.src ? this.sim.node(this.draft.src) : null;
+    if (src) this.startAt({ node: src.id, lane: null, x: src.x, y: src.y });
     this.poke();
   }
   beginEdit(lane: string) {
@@ -331,6 +382,9 @@ class Game {
     this.strokeInfo = null;
     this.editLane = null;
     this.poke();
+  }
+  private startAt(from: Snap) {
+    this.stroke = { from, ways: [], legs: [], field: new RouteField(this.sim, from, this.cost()), aim: null };
   }
   private snap(x: number, y: number): Snap | null {
     const reach = Math.max(1.2, 14 / this.cam.z);
@@ -350,73 +404,121 @@ class Game {
     }
     return snapTo(this.sim, x, y, reach);
   }
-  strokeDown(x: number, y: number): boolean {
-    if (!this.stroke) {
-      const s = this.snap(x, y);
-      if (!s) {
-        this.say(this.tool === 'edit' ? 'Start on the lane you are changing' : 'Start at a place, or on a lane you already have');
-        return false;
-      }
-      this.stroke = { from: s, pts: [{ x: s.x, y: s.y }], marks: [], end: null };
-      sfx('pick');
-      return true;
-    }
-    this.stroke.marks.push(this.stroke.pts.length);
-    // Clicking away from the end runs a straight piece to there, then follows the hand again.
-    this.strokeMove(x, y);
-    return true;
+  /** Whether a snapped point would finish the lane, rather than being the start again. */
+  private ends(s: Snap): boolean {
+    const f = this.stroke!.from;
+    if (!s.node && !s.lane) return false;
+    return s.node ? s.node !== f.node : Math.hypot(s.x - f.x, s.y - f.y) > 3;
   }
-  strokeMove(x: number, y: number) {
+  private target(x: number, y: number): Snap {
+    const p = { x: Math.min(W - 2, Math.max(1.5, x)), y: Math.min(H - 2, Math.max(1.5, y)) };
+    const s = this.snap(p.x, p.y);
+    return s && this.ends(s) ? s : { node: null, lane: null, ...p };
+  }
+  finishing() {
+    const a = this.stroke?.aim;
+    return !!a && a.state === 'ok' && this.ends(a.to);
+  }
+  /** Cursor moved while a lane is being laid out. */
+  aimAt(x: number, y: number) {
     const s = this.stroke;
     if (!s) return;
-    x = Math.min(W - 1, Math.max(1, x));
-    y = Math.min(H - 1, Math.max(1, y));
-    const l = s.pts[s.pts.length - 1];
-    if (Math.hypot(l.x - x, l.y - y) < Math.max(0.25, 3 / this.cam.z)) return;
-    s.pts.push({ x, y });
-    const e = this.snap(x, y);
-    const far = s.pts.length > 3 && e && (e.node ? e.node !== s.from.node : Math.hypot(e.x - s.from.x, e.y - s.from.y) > 3);
-    s.end = far ? e : null;
+    const to = this.target(x, y);
+    if (s.aim && Math.floor(s.aim.to.x * 2) === Math.floor(to.x * 2) && Math.floor(s.aim.to.y * 2) === Math.floor(to.y * 2) && s.aim.to.node === to.node) return;
+    s.aim = { to, path: null, state: 'wait' };
+    this.tickRoute();
+  }
+  /** Grows the search a little and refreshes the preview. Called every frame. */
+  tickRoute() {
+    const s = this.stroke;
+    if (!s) return;
+    const goal = s.aim && s.aim.state === 'wait' ? s.aim.to : null;
+    if (!s.field.done) {
+      const t0 = performance.now();
+      while (!s.field.done && performance.now() - t0 < 7 && !(goal && s.field.state(goal) === 'ok')) s.field.grow(1200);
+    }
+    if (!goal || !s.aim) return;
+    s.aim.state = s.field.state(goal);
+    if (s.aim.state === 'wait') return;
+    s.aim.path = s.field.path(goal);
     this.measure();
   }
-  /** Works out what the line drawn so far would cost the chosen robot. */
-  measure() {
+  /** A click: start, add a waypoint, or finish on a place or lane. */
+  clickAt(x: number, y: number) {
     const s = this.stroke;
-    if (!s || s.pts.length < 2) {
-      this.strokeInfo = null;
+    if (!s) {
+      const from = this.snap(x, y);
+      if (!from) return this.say(this.tool === 'edit' ? 'Start on the lane you are changing' : 'Start at a place, or on a lane you already have');
+      this.startAt(from);
+      sfx('pick');
+      this.poke();
       return;
     }
-    const pts = s.end ? [...s.pts, { x: s.end.x, y: s.end.y }] : s.pts;
-    const line = resample(pts);
-    const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
-    const kit = r ?? { type: 'light' as RobotType, spare: false, cover: false };
-    const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
-    this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load };
+    const to = this.target(x, y);
+    const leg = s.field.path(to, true);
+    if (!leg) return this.say(`A ${ROBOTS[this.routeType()].name} has no way through to there. ${this.routeType() === 'wheeled' ? 'Try a legged robot, or another point' : 'Try another point'}`, 'bad');
+    s.legs.push(leg);
+    s.ways.push(to);
+    s.aim = null;
+    if (this.ends(to)) return this.finishLane();
+    s.field = new RouteField(this.sim, to, this.cost());
+    sfx('pick');
+    this.measure();
     this.poke();
   }
   undoStroke() {
     const s = this.stroke;
     if (!s) return this.cancelTool();
-    const m = s.marks.pop();
-    if (m === undefined) {
-      this.stroke = null;
-      this.strokeInfo = null;
-    } else {
-      s.pts.length = Math.max(1, m);
-      s.end = null;
-      this.measure();
+    if (!s.ways.length) this.stroke = null;
+    else {
+      s.ways.pop();
+      s.legs.pop();
+      s.aim = null;
+      s.field = new RouteField(this.sim, s.ways[s.ways.length - 1] ?? s.from, this.cost());
     }
+    this.measure();
     this.poke();
   }
-  strokeUp() {
+  /** Routes the same waypoints again, after the robot type changed. */
+  reroute() {
     const s = this.stroke;
-    if (!s) return;
-    if (!s.end) {
-      if (s.pts.length < 3 && !s.marks.length) this.stroke = null;
-      this.poke();
+    if (!s) return this.poke();
+    const ways = s.ways;
+    this.startAt(s.from);
+    for (const w of ways) {
+      const st = this.stroke!;
+      const leg = st.field.path(w, true);
+      if (!leg) {
+        this.say(`A ${ROBOTS[this.routeType()].name} cannot get past here`, 'bad');
+        break;
+      }
+      st.legs.push(leg);
+      st.ways.push(w);
+      st.field = new RouteField(this.sim, w, this.cost());
+    }
+    this.measure();
+    this.poke();
+  }
+  /** Works out what the line so far, with the stretch under the cursor, costs the robot. */
+  measure() {
+    const s = this.stroke;
+    const raw = s ? [...s.legs, ...(s.aim?.path ? [s.aim.path] : [])].flat() : [];
+    if (raw.length < 2) {
+      this.strokeInfo = null;
       return;
     }
+    const line = resample(raw, 3);
+    const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
+    const kit = r ?? { type: this.laneType, spare: false, cover: false };
+    const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
+    this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load };
+    this.poke();
+  }
+  private finishLane() {
+    const s = this.stroke!;
     const sim = this.sim;
+    const end = s.ways[s.ways.length - 1];
+    const line = smoothRoute(sim, s.legs.flat(), this.cost());
     if (this.tool === 'edit') {
       const l = sim.lane(this.editLane!)!;
       const idx = (p: Snap) => {
@@ -431,21 +533,14 @@ class Game {
         }
         return b;
       };
-      const n = spliceLane(sim, l.id, s.pts, idx(s.from), idx(s.end));
+      const n = spliceLane(sim, l.id, line, idx(s.from), idx(end));
       this.cancelTool();
       if (n) this.sel = { kind: 'lane', id: n.id };
       sfx('lane');
-      this.say('Lane redrawn. Robots will follow the new line', 'good');
+      this.say('Lane changed. Robots will follow the new line', 'good');
       return;
     }
-    if (this.strokeInfo && Object.values(this.strokeInfo.access).every((a) => a)) {
-      this.say(`No robot can follow this line: ${this.strokeInfo.access.light.toLowerCase()}. Go around the red part`, 'bad');
-      s.end = null;
-      this.stroke = null;
-      this.strokeInfo = null;
-      return;
-    }
-    const l = addLane(sim, s.pts, s.from, s.end);
+    const l = addLane(sim, line, s.from, end);
     sfx('lane');
     this.stroke = null;
     this.strokeInfo = null;
@@ -453,7 +548,7 @@ class Game {
     if (this.draft) {
       this.replan();
       if (this.needsLane()) {
-        this.tool = 'draw';
+        this.beginDraw();
         this.say('Lane added. The two ends are not joined yet, so keep going');
       }
     } else this.sel = { kind: 'lane', id: l.id };
@@ -462,15 +557,34 @@ class Game {
 
   // Building ------------------------------------------------------------------------------------
 
+  /** Pulls a building spot onto a lane close by, so the site needs no lane of its own. */
+  siteSpot(x: number, y: number): { x: number; y: number; lane: string | null } {
+    const reach = Math.max(SITE_REACH, 16 / this.cam.z);
+    let best = { x, y, lane: null as string | null };
+    let bd = reach;
+    for (const l of this.sim.s.lanes) {
+      if (l.retired) continue;
+      for (let i = 0; i < l.pts.length; i += 2) {
+        const d = Math.hypot(l.pts[i] - x, l.pts[i + 1] - y);
+        if (d < bd) {
+          bd = d;
+          best = { x: l.pts[i], y: l.pts[i + 1], lane: l.id };
+        }
+      }
+    }
+    // Close enough already: leave it exactly where it was put.
+    return bd < SITE_REACH * 0.8 ? { x, y, lane: best.lane } : best;
+  }
   placeAt(x: number, y: number) {
     if (this.tool !== 'generator') return;
-    const err = buildAt(this.sim, 'generator', x, y);
+    const at = this.siteSpot(x, y);
+    const err = buildAt(this.sim, 'generator', at.x, at.y);
     if (err) return this.say(err, 'bad');
     sfx('place');
     const st = this.sim.s.structs[this.sim.s.structs.length - 1];
     this.cancelTool();
     this.sel = { kind: 'struct', id: st.id };
-    this.say('Site marked. Now haul the materials to it', 'good');
+    this.say(at.lane ? 'Site marked. Now haul the materials to it' : 'Site marked away from any lane. It needs a lane of its own before you can supply it', 'good');
   }
 }
 

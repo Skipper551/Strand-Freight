@@ -1,5 +1,6 @@
 import { GOODS, type GoodId, type Stock } from './goods';
 import { PLACE_DEFS, type PlaceDef } from './places';
+import { assemble } from './commands';
 import { DAY, type Sim } from './sim';
 import type { Item, Order, Place } from './types';
 
@@ -87,10 +88,12 @@ export function economyTick(sim: Sim, minutes: number) {
       if (y.done >= y.total) {
         p.yard.splice(p.yard.indexOf(y), 1);
         const r = sim.spawnRobot(y.type, p.id);
+        if (y.group && s.groups.some((g) => g.id === y.group)) r.group = y.group;
         sim.log('good', `${r.name} is ready at ${p.name}`, { ref: r.id });
       }
     }
   }
+  for (const p of s.places) if (p.auto && p.joined && !p.yard.length) assemble(sim, p.id, p.auto.type, p.auto.group);
   postOrders(sim);
 }
 
@@ -133,6 +136,9 @@ function postOrders(sim: Sim) {
   }
 }
 
+/** A crate or so short of the asking still closes an order. */
+const filledUp = (o: Order) => o.qty - o.done <= Math.floor(o.qty * 0.2);
+
 /** Hands goods over to a place and settles orders and reputation. */
 export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, carrier: string) {
   const s = sim.s;
@@ -153,7 +159,8 @@ export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, ca
       o.done += take;
       left -= take;
       onOrder += take;
-      if (o.done >= o.qty) {
+      if (filledUp(o)) {
+        o.done = o.qty;
         filled = true;
         if (o.late) {
           late = true;

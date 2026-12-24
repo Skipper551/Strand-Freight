@@ -1,18 +1,20 @@
 import { useState } from 'preact/hooks';
 import { game, SPEEDS, type Tab } from '../game';
 import { STRUCTS } from '../sim/build';
-import { assemble, recall, removeLane, removeStruct, closeLane, setKit } from '../sim/commands';
+import { closeLane, knows, recall, removeLane, removeStruct, rescue, setGroup, setKit, standingOpen } from '../sim/commands';
 import { inputFactor, output, storeCap, usage } from '../sim/economy';
 import { GOODS, kgOf, type GoodId } from '../sim/goods';
 import { PLACE_DEFS } from '../sim/places';
 import { laneAccess, pct } from '../sim/explain';
 import { laneLen } from '../sim/lanes';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
-import { canAfford } from '../sim/sim';
 import type { Lane, Order, Place, Robot, Struct } from '../sim/types';
-import { sfx, wake } from './audio';
+import { wake } from './audio';
 import { Bar, Chip, clock, dur, num, Row, useGame } from './bits';
 import { coach } from './coach';
+import { Fleet, Routine } from './routine';
+import { robotStatus } from './status';
+import { alerts } from '../sim/alerts';
 
 export function App() {
   const g = useGame();
@@ -33,6 +35,7 @@ export function App() {
       <Top />
       <Left />
       <Right />
+      <Alerts />
       <Coach />
       <Toast />
       {g.menu && <Menu />}
@@ -55,7 +58,7 @@ function Title() {
         <h1>
           <span>Strand</span> Freight
         </h1>
-        <p class="lede">The land is cut to pieces. You have three robots, a scanner, and a region of places that need things. Draw the lines between them.</p>
+        <p class="lede">The land is cut to pieces. You have three robots, a scanner, and a region of places that need things. Find the ways between them.</p>
         <div class="acts">
           {g.hasSave() && (
             <button class="main" onClick={() => (wake(), g.load())}>
@@ -83,7 +86,6 @@ function Top() {
   const s = g.sim.s;
   const joined = s.places.filter((p) => p.joined);
   const trust = joined.reduce((a, p) => a + p.trust, 0) / joined.length;
-  const stuck = s.robots.filter((r) => r.state === 'stranded');
   return (
     <header class="top">
       <button class="mark" onClick={() => ((g.menu = !g.menu), g.poke())} title="Menu">
@@ -113,11 +115,6 @@ function Top() {
         <span title="Crates handed over so far">
           Delivered <b>{num(s.stats.delivered)}</b>
         </span>
-        {stuck.length > 0 && (
-          <button class="alarm" onClick={() => g.select({ kind: 'robot', id: stuck[0].id }, true)}>
-            {stuck.length} stranded
-          </button>
-        )}
       </div>
     </header>
   );
@@ -126,6 +123,7 @@ function Top() {
 const TABS: [Tab, string][] = [
   ['orders', 'Orders'],
   ['fleet', 'Fleet'],
+  ['routine', 'Standing'],
   ['build', 'Build'],
   ['log', 'Log'],
 ];
@@ -143,6 +141,7 @@ function Left() {
       <div class="scroll">
         {g.tab === 'orders' && <Orders />}
         {g.tab === 'fleet' && <Fleet />}
+        {g.tab === 'routine' && <Routine />}
         {g.tab === 'build' && <Build />}
         {g.tab === 'log' && <Log />}
       </div>
@@ -210,7 +209,7 @@ function Orders() {
 function OrderCard({ o }: { o: Order }) {
   const g = game;
   const p = g.sim.place(o.node)!;
-  const src = g.sourcesFor(o.node, o.good)[0];
+  const src = g.sourcesFor(o.node, o.good, o.qty - o.done)[0];
   const way = Math.min(g.sim.due(o.node, o.good), o.qty - o.done);
   const left = o.due - g.sim.min;
   const on = g.draft?.order === o.id;
@@ -246,8 +245,15 @@ function SiteCard({ s }: { s: Struct }) {
 }
 function SiteNeeds({ s }: { s: Struct }) {
   const g = game;
+  const keys = Object.keys(s.need) as GoodId[];
+  const open = keys.filter((k) => s.need[k]! - (s.got[k] ?? 0) - g.sim.due(s.id, k) > 0);
   return (
     <div class="needs">
+      {open.length > 1 && (
+        <button class="all" onClick={() => g.openDraft(s.id, null, 1)}>
+          <span>Send a mixed load</span>
+        </button>
+      )}
       {(Object.keys(s.need) as GoodId[]).map((k) => {
         const got = s.got[k] ?? 0;
         const way = g.sim.due(s.id, k);
@@ -267,102 +273,6 @@ function SiteNeeds({ s }: { s: Struct }) {
   );
 }
 
-export function robotStatus(r: Robot): { text: string; tone: string } {
-  const s = game.sim;
-  if (r.state === 'stranded') return { text: `Stranded: ${r.wait.toLowerCase()}`, tone: 'bad' };
-  if (r.wait) return { text: r.wait, tone: 'warn' };
-  const j = r.job;
-  switch (r.state) {
-    case 'load':
-      return { text: `Loading at ${s.nameOf(r.at!)}`, tone: '' };
-    case 'unload':
-      return { text: `Unloading at ${s.nameOf(r.at!)}`, tone: '' };
-    case 'charge':
-      return { text: r.at ? `Charging at ${s.nameOf(r.at)}` : 'Charging on the road', tone: '' };
-    case 'repair':
-      return { text: `In repair at ${s.nameOf(r.at!)}`, tone: '' };
-    case 'down':
-      return { text: 'Fell over, getting up', tone: 'warn' };
-    case 'move':
-      if (j?.kind === 'rescue') return { text: `Off to help ${s.robot(j.dst)?.name ?? 'a robot'}`, tone: '' };
-      if (j?.kind === 'move') return { text: `Returning to ${s.nameOf(j.dst)}`, tone: '' };
-      if (j) return { text: j.phase === 'toSrc' ? `Collecting from ${s.nameOf(j.src!)}` : `Carrying to ${s.nameOf(j.dst)}`, tone: '' };
-      return { text: 'Moving', tone: '' };
-    default:
-      return { text: `Ready at ${r.at ? s.nameOf(r.at) : 'the roadside'}`, tone: 'good' };
-  }
-}
-
-function RobotLine({ r }: { r: Robot }) {
-  const st = robotStatus(r);
-  const b = r.battery / batteryCap(r);
-  return (
-    <button class={`bot ${game.sel?.id === r.id ? 'on' : ''}`} onClick={() => game.select({ kind: 'robot', id: r.id }, true)}>
-      <b>{r.name}</b>
-      <Bar v={b} />
-      <span class={st.tone}>{st.text}</span>
-    </button>
-  );
-}
-
-function Fleet() {
-  const s = game.sim;
-  return (
-    <>
-      {s.s.robots.map((r) => (
-        <RobotLine key={r.id} r={r} />
-      ))}
-      <h4>Assemble at a base</h4>
-      {s.bases().map((b) => (
-        <Yard key={b.id} p={b} />
-      ))}
-    </>
-  );
-}
-
-function Yard({ p }: { p: Place }) {
-  return (
-    <div class="yard">
-      {game.sim.bases().length > 1 && <h5>{p.name}</h5>}
-      {ROBOT_TYPES.map((t) => {
-        const sp = ROBOTS[t];
-        const ok = canAfford(p, sp.cost);
-        return (
-          <button
-            key={t}
-            class="card"
-            onClick={() => {
-              const e = assemble(game.sim, p.id, t);
-              if (e) game.say(e, 'bad');
-              else sfx('place'), game.poke();
-            }}
-          >
-            <span class="h">
-              <b>{sp.name}</b>
-              <em>{dur(sp.build)}</em>
-            </span>
-            <span class="f">{sp.blurb}</span>
-            <span class="b costs">
-              {(Object.keys(sp.cost) as GoodId[]).map((g) => (
-                <span key={g} class={(p.stock[g] ?? 0) >= sp.cost[g]! ? '' : 'bad'}>
-                  {sp.cost[g]} {GOODS[g].name.toLowerCase()}
-                </span>
-              ))}
-            </span>
-            {!ok && <span class="f bad">Missing materials at {p.name}</span>}
-          </button>
-        );
-      })}
-      {p.yard.map((y, i) => (
-        <div key={i} class="prog">
-          {ROBOTS[y.type].name} in assembly
-          <Bar v={y.done / y.total} tone="good" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function Build() {
   const g = game;
   return (
@@ -372,7 +282,7 @@ function Build() {
           <b>Lane</b>
           <em>key R</em>
         </span>
-        <span class="f">A route robots can use. Free, drawn by hand. Lanes join where they meet.</span>
+        <span class="f">A route robots can use. Free. Click waypoints and it finds the way between them. Lanes join where they meet.</span>
       </button>
       {Object.values(STRUCTS).map((d) => (
         <button
@@ -430,11 +340,22 @@ function Log() {
 function Right() {
   const g = game;
   if (g.draft) return <DraftPanel />;
-  if ((g.tool === 'draw' || g.tool === 'edit') && g.strokeInfo)
+  if (g.tool === 'draw' || g.tool === 'edit')
     return (
       <aside class="right">
-        <h3>{g.tool === 'edit' ? 'New line' : 'New lane'}</h3>
-        <LineInfo />
+        <button class="x" onClick={() => g.cancelTool()}>
+          Cancel
+        </button>
+        <h3>{g.tool === 'edit' ? 'Change a lane' : 'New lane'}</h3>
+        <p class="sub">Route it for</p>
+        <div class="pick3">
+          {ROBOT_TYPES.map((t) => (
+            <button key={t} class={g.laneType === t ? 'on' : ''} title={ROBOTS[t].blurb} onClick={() => g.setLaneType(t)}>
+              {ROBOTS[t].name}
+            </button>
+          ))}
+        </div>
+        {g.strokeInfo && <LineInfo />}
       </aside>
     );
   const s = g.sel;
@@ -472,7 +393,9 @@ function LineInfo() {
       <div class="big3">
         <div>
           <b>{dur(i.survey.t)}</b>
-          <span>{i.survey.km.toFixed(1)} km</span>
+          <span>
+            {i.survey.km.toFixed(1)} km, up {Math.round(i.survey.climb)} m
+          </span>
         </div>
         <div class={b > 0.9 ? 'bad' : b > 0.6 ? 'warn' : ''}>
           <b>{Math.round(b * 100)}%</b>
@@ -512,17 +435,20 @@ function DraftPanel() {
   const g = game;
   const d = g.draft!;
   const sim = g.sim;
-  const src = g.sourcesFor(d.dst, d.good);
+  const src = g.sourcesFor(d.dst, d.good, d.qty);
+  const items = g.items();
   const r = d.robot ? sim.robot(d.robot) : null;
   const free = g.freeRobots();
   const max = g.maxQty();
   const need = g.needsLane();
   const pl = g.plan;
   const change = (f: () => void) => {
+    const was = g.routeType();
     f();
     g.fit();
     g.replan();
-    g.measure();
+    if (g.stroke && was !== g.routeType()) g.reroute();
+    else g.measure();
     g.poke();
   };
   return (
@@ -531,14 +457,14 @@ function DraftPanel() {
         Cancel
       </button>
       <h3>
-        {GOODS[d.good].name} for {sim.nameOf(d.dst)}
+        {d.good ? GOODS[d.good].name : 'Mixed load'} for {sim.nameOf(d.dst)}
       </h3>
       <label class="fld">
         From
         <select value={d.src ?? ''} onChange={(e) => change(() => (d.src = (e.target as HTMLSelectElement).value))}>
           {src.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name} ({sim.spare(p.id, d.good)} spare)
+              {p.name} {d.good ? `(${sim.spare(p.id, d.good)} spare)` : ''}
             </option>
           ))}
         </select>
@@ -554,7 +480,15 @@ function DraftPanel() {
           ))}
         </select>
       </label>
-      <div class="fld qty">
+      {r && !d.good && (
+        <div class="mix">
+          {items.map((i) => (
+            <Chip key={i.good} g={i.good} q={i.qty} />
+          ))}
+          {!items.length && <span class="note">Nothing it needs can be spared here.</span>}
+        </div>
+      )}
+      {r && d.good && <div class="fld qty">
         Crates
         <span>
           <button onClick={() => change(() => d.qty--)} disabled={d.qty <= 1}>
@@ -568,7 +502,7 @@ function DraftPanel() {
             max {max}
           </button>
         </span>
-      </div>
+      </div>}
       {r && (
         <div class="load">
           <Bar v={kgOf(g.items()) / payload(r)} tone="net" />
@@ -583,7 +517,7 @@ function DraftPanel() {
           {g.strokeInfo ? <LineInfo /> : <p class="note">No lane joins these two yet.</p>}
           {g.tool !== 'draw' && (
             <button class="main" onClick={() => g.beginDraw()}>
-              Draw a lane
+              Lay a lane
             </button>
           )}
         </>
@@ -616,8 +550,13 @@ function DraftPanel() {
             </button>
           )}
           <button class="ghost" onClick={() => (g.tool === 'draw' ? g.cancelTool() : g.beginDraw())}>
-            {g.tool === 'draw' ? 'Stop drawing' : 'Draw another lane'}
+            {g.tool === 'draw' ? 'Stop laying a lane' : 'Lay another lane'}
           </button>
+          {standingOpen(sim) && knows(sim, d.dst) && d.src && (
+            <button class="ghost" onClick={() => g.openStanding(d.src!, d.dst)}>
+              Make this a standing order
+            </button>
+          )}
         </>
       )}
     </aside>
@@ -646,6 +585,9 @@ function PlacePanel({ p }: { p: Place }) {
         {p.size.toFixed(2)} <span class="dim">{!p.joined ? 'steady' : p.sat > 0.6 ? 'growing' : p.sat < 0.56 ? 'shrinking' : 'steady'}</span>
       </Row>
       <h4>Needs</h4>
+      <button class="ghost" onClick={() => (g.sourcesFor(p.id, null).length ? g.openDraft(p.id, null, 1) : g.say('Nothing it needs can be spared right now'))}>
+        Send a mixed load of what it lacks most
+      </button>
       {(Object.keys(d.uses) as GoodId[]).map((k) => {
         const have = p.stock[k] ?? 0;
         const t = sim.target(p, k);
@@ -675,6 +617,11 @@ function PlacePanel({ p }: { p: Place }) {
         </div>
       ))}
       {!p.joined && <p class="note">Goods can be collected here once it joins the network.</p>}
+      {standingOpen(sim) && knows(sim, p.id) && (
+        <button class="ghost" onClick={() => g.openStanding(p.id === 'p0' ? undefined : 'p0', p.id === 'p0' ? undefined : p.id)}>
+          New standing order here
+        </button>
+      )}
       {p.joined && (
         <p class="note">
           {p.docks} loading docks{waitDock > 0 && <b class="warn">, {waitDock} waiting</b>}
@@ -708,6 +655,17 @@ function RobotPanel({ r }: { r: Robot }) {
         {sp.name}. {sp.blurb}
       </p>
       <p class={`status ${st.tone}`}>{st.text}</p>
+      {r.state === 'stranded' && !r.rescuer && (
+        <button
+          class="main"
+          onClick={() => {
+            const e = rescue(g.sim, r.id);
+            g.say(e || `Help is on its way to ${r.name}`, e ? 'bad' : 'good');
+          }}
+        >
+          Send help
+        </button>
+      )}
       <Row k="Battery">
         {Math.round((r.battery / cap) * 100)}% <Bar v={r.battery / cap} />
       </Row>
@@ -725,7 +683,19 @@ function RobotPanel({ r }: { r: Robot }) {
       <Row k="Carried so far">
         {num(r.hauled)} crates, {(r.odo / 10).toFixed(0)} km
       </Row>
-      <h4>Loadout</h4>
+      {standingOpen(g.sim) && (
+        <Row k="Group">
+          <select value={r.group ?? ''} onChange={(e) => (setGroup(g.sim, [r.id], (e.target as HTMLSelectElement).value || null), g.poke())}>
+            <option value="">None, by hand only</option>
+            {g.sim.s.groups.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.name}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      <h4>Loadout{r.group ? ' (set by its group)' : ''}</h4>
       <label class="tick">
         <input type="checkbox" checked={r.spare} onChange={() => kit(!r.spare, r.cover)} /> Spare battery: half as much range again, less room
       </label>
@@ -807,7 +777,7 @@ function LanePanel({ l }: { l: Lane }) {
         ))}
       </div>
       <button class="ghost" onClick={() => g.beginEdit(l.id)}>
-        Redraw part of it
+        Change part of it
       </button>
       <button class="ghost" onClick={() => (closeLane(g.sim, l.id, !l.closed), g.poke())}>
         {l.closed ? 'Open it again' : 'Close it to traffic'}
@@ -816,6 +786,38 @@ function LanePanel({ l }: { l: Lane }) {
         Remove
       </button>
     </aside>
+  );
+}
+
+function Alerts() {
+  const g = game;
+  const list = alerts(g.sim);
+  const [all, setAll] = useState(false);
+  if (!list.length) return null;
+  const show = all ? list : list.slice(0, 3);
+  return (
+    <div class="alerts">
+      {show.map((a) => (
+        <button
+          key={a.key}
+          class={a.tone}
+          onClick={() => {
+            if (a.key === 'cap' || a.key === 'st+') g.tab = 'fleet';
+            else if (a.key === 'idle') g.tab = 'routine';
+            if (a.ref) g.select({ kind: g.kindOf(a.ref), id: a.ref }, true);
+            g.poke();
+          }}
+        >
+          <b>{a.text}</b>
+          <span>{a.fix}</span>
+        </button>
+      ))}
+      {list.length > 3 && (
+        <button class="more" onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `${list.length - 3} more`}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -855,13 +857,15 @@ function Help() {
         <h2>How it works</h2>
         <dl>
           <dt>Lanes</dt>
-          <dd>Drag from one place to another. Lines packed together are steep. Going across a slope is easier than going straight up it.</dd>
+          <dd>Click a start, any waypoints, then where to finish. The route between them suits the robot you picked. Lines packed together are steep ground.</dd>
+          <dt>Standing orders</dt>
+          <dd>Once a settlement joins, put robots in a group and give the group standing orders. It hauls whatever the two ends need from each other.</dd>
           <dt>Trust</dt>
           <dd>Deliver what a place asks for and it comes to trust you. With enough trust it joins the chiral network, and you can collect goods there.</dd>
           <dt>Power</dt>
           <dd>Robots charge at bases, and at generators you build beside lanes. A robot will not set off if it could not reach a charger afterwards.</dd>
           <dt>Controls</dt>
-          <dd>Drag to move, scroll or pinch to zoom, Space to pause, 1 to 4 for speed, R to draw a lane, Backspace to undo a piece, Esc to back out.</dd>
+          <dd>Drag to move, scroll or pinch to zoom, Space to pause, 1 to 4 for speed, R to lay a lane, Backspace to take back a waypoint, Esc to back out.</dd>
         </dl>
         <button class="main" onClick={() => ((game.help = false), game.poke())}>Got it</button>
       </div>

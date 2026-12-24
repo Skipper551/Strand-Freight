@@ -25,6 +25,7 @@ function loop(now: number) {
   last = now;
   try {
     const alpha = game.advance(dt);
+    game.tickRoute();
     view.frame(now, dt, alpha);
     if (now - ui > 220) {
       ui = now;

@@ -44,19 +44,23 @@ export class View {
     }
     this.lastCam = '';
   }
-  sx = (x: number) => (x - game.cam.x) * game.cam.z + this.w / 2;
+  /** The left panel covers part of the map, so its middle sits to the right. */
+  get mid() {
+    return this.w / 2 + (game.screen === 'play' ? 148 : 0);
+  }
+  sx = (x: number) => (x - game.cam.x) * game.cam.z + this.mid;
   sy = (y: number) => (y - game.cam.y) * game.cam.z + this.h / 2;
   toMap(px: number, py: number) {
-    return { x: (px - this.w / 2) / game.cam.z + game.cam.x, y: (py - this.h / 2) / game.cam.z + game.cam.y };
+    return { x: (px - this.mid) / game.cam.z + game.cam.x, y: (py - this.h / 2) / game.cam.z + game.cam.y };
   }
   minZoom() {
-    return Math.max(1.2, Math.min(this.w / (W + 30), this.h / (H + 20)));
+    return Math.max(1.2, Math.min((this.w - 296) / (W + 10), this.h / (H + 24)));
   }
   zoomAt(px: number, py: number, k: number) {
     const c = game.cam;
     const m = this.toMap(px, py);
     c.z = Math.min(42, Math.max(this.minZoom(), c.z * k));
-    c.x = m.x - (px - this.w / 2) / c.z;
+    c.x = m.x - (px - this.mid) / c.z;
     c.y = m.y - (py - this.h / 2) / c.z;
     game.camTo = null;
     this.clamp();
@@ -104,7 +108,7 @@ export class View {
     // The land only needs redrawing when the view moves, or a few times a second for its slow motion.
     const cam = `${g.cam.x.toFixed(3)},${g.cam.y.toFixed(3)},${g.cam.z.toFixed(4)}`;
     if (cam !== this.lastCam || intro < 1 || now - this.lastTerrain > 90) {
-      this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro);
+      this.gl.draw(g.cam.x - (this.mid - this.w / 2) / g.cam.z, g.cam.y, g.cam.z * this.dpr, this.time, intro);
       this.lastCam = cam;
       this.lastTerrain = now;
     }
@@ -373,6 +377,7 @@ export class View {
       const py = this.sy(wy);
       if (px < -20 || py < -20 || px > this.w + 20 || py > this.h + 20) continue;
       this.robot(r, px, py, sel, z);
+      x.globalAlpha = 1;
     }
     // Parked robots as a small count beside their place.
     if (z > 2.2)
@@ -396,6 +401,7 @@ export class View {
     const x = this.x;
     const g = r.group ? game.sim.s.groups.find((q) => q.id === r.group) : null;
     const col = r.state === 'stranded' ? C.bad : (g?.color ?? '#fff1d8');
+    if (game.focusGroup && r.group !== game.focusGroup && !sel) x.globalAlpha = 0.25;
     if (r.state === 'stranded') {
       const t = (this.time * 0.8) % 1;
       x.beginPath();
@@ -514,46 +520,46 @@ export class View {
       }
     }
     if (!s) return;
-    const flat: number[] = [];
-    for (const p of s.pts) flat.push(p.x, p.y);
-    if (s.end) flat.push(s.end.x, s.end.y);
-    if (flat.length < 4) return;
-    const line = (w: number, c: string) => {
+    const line = (pts: { x: number; y: number }[], w: number, c: string) => {
       x.beginPath();
-      for (let i = 0; i < flat.length; i += 2) x[i ? 'lineTo' : 'moveTo'](this.sx(flat[i]), this.sy(flat[i + 1]));
+      pts.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](this.sx(p.x), this.sy(p.y)));
       x.lineWidth = w;
       x.strokeStyle = c;
       x.stroke();
     };
-    line(9, 'rgba(255,241,216,.13)');
-    line(2.6, s.end ? '#fff' : '#ffe3b3');
-    // Blocked stretches for the chosen robot, in red.
-    const info = game.strokeInfo;
-    if (info) {
-      const total = flat.length / 2;
-      let len = 0;
-      const cum = [0];
-      for (let i = 1; i < total; i++) cum.push((len += Math.hypot(flat[2 * i] - flat[2 * i - 2], flat[2 * i + 1] - flat[2 * i - 1])));
-      for (const b of info.survey.blocks) {
-        const f = info.survey.km * 10 > 0 ? len / Math.max(1, Math.round(info.survey.km * 10)) : 1;
-        x.beginPath();
-        let on = false;
-        for (let i = 0; i < total; i++) {
-          if (cum[i] < b.from * f - 0.8 || cum[i] > b.to * f + 0.8) continue;
-          x[on ? 'lineTo' : 'moveTo'](this.sx(flat[2 * i]), this.sy(flat[2 * i + 1]));
-          on = true;
-        }
-        x.lineWidth = 5;
-        x.strokeStyle = C.bad;
-        x.stroke();
-      }
+    const soft = (pts: { x: number; y: number }[]) =>
+      pts.map((p, i) => {
+        const a = pts[Math.max(0, i - 1)];
+        const b = pts[Math.min(pts.length - 1, i + 1)];
+        return i === 0 || i === pts.length - 1 ? p : { x: (a.x + 2 * p.x + b.x) / 4, y: (a.y + 2 * p.y + b.y) / 4 };
+      });
+    for (const l of s.legs) {
+      const p = soft(soft(l));
+      line(p, 9, 'rgba(255,241,216,.13)');
+      line(p, 2.6, '#ffe3b3');
     }
-    const e = s.pts[s.pts.length - 1];
-    if (!s.end) {
+    const aim = s.aim;
+    const last = s.ways[s.ways.length - 1] ?? s.from;
+    if (aim?.path) {
+      const p = soft(soft(aim.path));
+      line(p, 9, 'rgba(255,241,216,.09)');
+      x.setLineDash(game.finishing() ? [] : [7, 6]);
+      line(p, 2.2, game.finishing() ? '#fff' : 'rgba(255,227,179,.8)');
+      x.setLineDash([]);
+    } else if (aim) {
+      // Still searching, or no way through.
+      x.setLineDash([2, 7]);
+      line([last, aim.to], 1.6, aim.state === null ? C.bad : 'rgba(255,241,216,.4)');
+      x.setLineDash([]);
+      if (aim.state === null) this.label('No way through', this.sx(aim.to.x), this.sy(aim.to.y) - 14, C.bad, 13, 600);
+    }
+    for (const w of [s.from, ...s.ways]) {
       x.beginPath();
-      x.arc(this.sx(e.x), this.sy(e.y), 6, 0, 7);
-      x.strokeStyle = '#fff';
-      x.lineWidth = 1.6;
+      x.arc(this.sx(w.x), this.sy(w.y), 4.5, 0, 7);
+      x.fillStyle = C.ink;
+      x.fill();
+      x.strokeStyle = '#ffe3b3';
+      x.lineWidth = 2;
       x.stroke();
     }
   }
@@ -562,16 +568,21 @@ export class View {
   toolGhost() {
     if (game.tool !== 'generator') return;
     const x = this.x;
+    const m = this.toMap(this.mouse.x, this.mouse.y);
+    const at = game.siteSpot(m.x, m.y);
+    const px = this.sx(at.x);
+    const py = this.sy(at.y);
     x.beginPath();
-    x.arc(this.mouse.x, this.mouse.y, GEN_RADIUS * game.cam.z, 0, 7);
+    x.arc(px, py, GEN_RADIUS * game.cam.z, 0, 7);
     x.fillStyle = C.netDim + '.07)';
     x.fill();
     x.strokeStyle = C.netDim + '.8)';
     x.lineWidth = 1.5;
     x.stroke();
     x.beginPath();
-    x.arc(this.mouse.x, this.mouse.y, 5, 0, 7);
+    x.arc(px, py, 5, 0, 7);
     x.stroke();
+    this.label(at.lane ? 'On a lane' : 'No lane here yet', px, py - 14, at.lane ? C.good : C.warn, 13);
   }
 }
 

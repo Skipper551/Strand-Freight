@@ -45,6 +45,8 @@ export interface Graph {
 export const BASE_RATE = 3.4;
 export const GEN_RATE = 2.2;
 export const GEN_RADIUS = 9;
+/** A lane passing this close to a site serves it. */
+export const SITE_REACH = 3.5;
 
 const CONTACT = 0.8;
 
@@ -67,7 +69,7 @@ export function buildGraph(sim: Sim): Graph {
     ...sim.nodes(),
     ...sim.s.structs
       .filter((s) => (s.kind === 'generator' || s.kind === 'shelter') && s.state !== 'supply')
-      .map((s) => ({ id: s.id, x: s.x, y: s.y, r: 2.6, charge: s.kind === 'generator' && s.state === 'done' ? GEN_RATE : 0 })),
+      .map((s) => ({ id: s.id, x: s.x, y: s.y, r: SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' ? GEN_RATE : 0 })),
   ];
   for (const n of nodes) vert(n.id, n.x, n.y, n.charge);
   for (const l of lanes) {

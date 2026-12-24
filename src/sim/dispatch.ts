@@ -105,6 +105,27 @@ export function tripTime(sim: Sim, kit: Kit, from: string, to: string, load: num
   return t;
 }
 
+/** Who should supply a node: quickest round for a robot from the closest base, among those with enough to spare. */
+export function rankSources(sim: Sim, dst: string, g: GoodId | null, qty: number): string[] {
+  const d = sim.node(dst);
+  if (!d) return [];
+  const kit: Kit = { type: 'light', spare: true, cover: false };
+  const leg = (a: { id: string; x: number; y: number }, b: { id: string; x: number; y: number }) => {
+    const t = tripTime(sim, kit, a.id, b.id, 0);
+    return Number.isFinite(t) ? t : Math.hypot(a.x - b.x, a.y - b.y) * 2.5 + 60;
+  };
+  const score = (p: { id: string; x: number; y: number }) => {
+    const base = Math.min(...sim.bases().map((b) => leg(b, p)));
+    const have = g ? sim.spare(p.id, g) : GOOD_IDS.reduce((n, k) => n + Math.min(sim.spare(p.id, k), sim.want(dst, k)), 0);
+    return (base + leg(p, d)) * (1 + 1.5 * Math.max(0, 1 - have / Math.max(1, qty)));
+  };
+  return sim.s.places
+    .filter((p) => p.id !== dst && p.joined && (g ? sim.spare(p.id, g) >= 1 : GOOD_IDS.some((k) => sim.spare(p.id, k) >= 1 && sim.want(dst, k) >= 1)))
+    .map((p) => ({ id: p.id, s: score(p) }))
+    .sort((a, b) => a.s - b.s)
+    .map((p) => p.id);
+}
+
 /** Share of a node's need for something still uncovered, 0..1. */
 export function shortage(sim: Sim, node: string, g: GoodId): number {
   const p = sim.place(node);
@@ -127,7 +148,7 @@ export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | 
   const items: Item[] = [];
   let kg = 0;
   let us = 0;
-  for (const c of list.slice(0, 3)) {
+  for (const c of list.slice(0, 4)) {
     const q = Math.min(c.want, c.spare, Math.floor((cap - kg) / GOODS[c.g].kg));
     if (q < 1) continue;
     items.push({ good: c.g, qty: q });

@@ -1,87 +1,16 @@
-// Headless players. They use the same commands as the interface, plus A* to stand in for a hand drawing lines.
-import { addGroup, addLane, addStanding, assemble, buildAt, setGroup, snapTo } from '../src/sim/commands';
+// Headless players. They use the same commands and the same router as the interface.
+import { addGroup, addLane, addStanding, assemble, buildAt, knows, sendHaul, setGroup, snapTo } from '../src/sim/commands';
+import { pack, planTrip } from '../src/sim/dispatch';
 import { STRUCTS } from '../src/sim/build';
-import { batteryCap, ROBOTS } from '../src/sim/robotTypes';
-import { stepCost, type CellInfo } from '../src/sim/move';
+import { batteryCap } from '../src/sim/robotTypes';
+import { robotCost, routeThrough } from '../src/sim/route';
 import { findPath } from '../src/sim/graph';
 import { newGame, type Sim } from '../src/sim/sim';
-import { H, N, W, type Terrain } from '../src/sim/terrain';
+import { W } from '../src/sim/terrain';
 import type { Lane, Place, RobotType } from '../src/sim/types';
 
-export function astar(t: Terrain, a: { x: number; y: number }, b: { x: number; y: number }, type: RobotType, extra?: (cell: number) => number): { x: number; y: number }[] | null {
-  const A = Math.floor(a.y) * W + Math.floor(a.x);
-  const B = Math.floor(b.y) * W + Math.floor(b.x);
-  const g = new Float32Array(N).fill(Infinity);
-  const from = new Int32Array(N).fill(-1);
-  const heap: [number, number][] = [];
-  const push = (f: number, c: number) => {
-    let i = heap.push([f, c]) - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (heap[i][0] >= heap[p][0]) break;
-      [heap[i], heap[p]] = [heap[p], heap[i]];
-      i = p;
-    }
-  };
-  const pop = () => {
-    const top = heap[0];
-    const last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      let i = 0;
-      for (;;) {
-        let m = i;
-        const l = 2 * i + 1;
-        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-        if (l + 1 < heap.length && heap[l + 1][0] < heap[m][0]) m = l + 1;
-        if (m === i) break;
-        [heap[i], heap[m]] = [heap[m], heap[i]];
-        i = m;
-      }
-    }
-    return top;
-  };
-  g[A] = 0;
-  push(0, A);
-  const info: CellInfo = { ground: 0, slope: 0, grade: 0, trail: 0, road: 0, bridge: false, rain: 0 };
-  const bx = B % W;
-  const by = Math.floor(B / W);
-  const vmax = ROBOTS[type].speed * 1.15;
-  while (heap.length) {
-    const [f, c] = pop();
-    if (c === B) break;
-    const x = c % W;
-    const y = (c / W) | 0;
-    if (f > g[c] + Math.hypot(bx - x, by - y) / vmax + 1e-3) continue;
-    for (let dy = -1; dy <= 1; dy++)
-      for (let dx = -1; dx <= 1; dx++) {
-        if (!dx && !dy) continue;
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 1 || ny < 1 || nx >= W - 1 || ny >= H - 1) continue;
-        const n = ny * W + nx;
-        const d = Math.hypot(dx, dy);
-        info.ground = t.ground[n];
-        info.slope = t.slope[n];
-        info.grade = (t.h[n] - t.h[c]) / d;
-        const st = stepCost(type, info, 0.7, 95);
-        if (st.v <= 0) continue;
-        const ng = g[c] + d * (1 / st.v + st.fall * 260 + (extra?.(n) ?? 0));
-        if (ng < g[n] - 1e-4) {
-          g[n] = ng;
-          from[n] = c;
-          push(ng + Math.hypot(bx - nx, by - ny) / vmax, n);
-        }
-      }
-  }
-  if (g[B] === Infinity) return null;
-  const path = [];
-  for (let c = B; c >= 0; c = from[c]) path.push({ x: (c % W) + 0.5, y: ((c / W) | 0) + 0.5 });
-  return path.reverse();
-}
-
 export function drawLane(sim: Sim, a: { x: number; y: number }, b: { x: number; y: number }, type: RobotType = 'light'): Lane | null {
-  const p = astar(sim.terrain, a, b, type);
+  const p = routeThrough(sim, [a, b], robotCost(sim, type));
   if (!p) return null;
   const f = snapTo(sim, a.x, a.y, 2);
   const t = snapTo(sim, b.x, b.y, 2);
@@ -138,10 +67,27 @@ export class Builder {
         this.linked.add(next.id);
         if (l) {
           powerLane(sim, l, 42);
-          addStanding(sim, from.id, next.id, this.group);
-          for (const p of s.places) if (p.joined && p !== from) addStanding(sim, p.id, next.id, this.group);
           this.say(`linked ${next.name}, lane ${(l.pts.length / 20).toFixed(1)} km, sites ${s.structs.filter((q) => q.state !== 'done').length}`);
         } else this.say(`no way to ${next.name}`);
+      }
+    }
+    // Everything known gets a standing order with every other place. New places are supplied by hand first.
+    for (const a of s.places)
+      for (const b of s.places) if (a.id < b.id && this.linked.has(a.id) && this.linked.has(b.id) && knows(sim, a.id) && knows(sim, b.id)) addStanding(sim, a.id, b.id, this.group);
+    for (const p of s.places) {
+      if (!this.linked.has(p.id) || p.joined || s.standing.some((q) => q.a === p.id || q.b === p.id)) continue;
+      let sent = s.robots.filter((r) => r.job?.dst === p.id).length;
+      for (const r of s.robots) {
+        if (sent >= 3) break;
+        if (!r.at || r.job || !sim.place(r.at)?.joined) continue;
+        for (const src of s.places) {
+          if (!src.joined) continue;
+          const { items } = pack(sim, r, src.id, p.id, null);
+          if (items.length && planTrip(sim, r, src.id, p.id, items).ok && !sendHaul(sim, r.id, src.id, p.id, items)) {
+            sent++;
+            break;
+          }
+        }
       }
     }
     const mix: RobotType[] = ['light', 'heavy', 'light', 'heavy', 'heavy'];

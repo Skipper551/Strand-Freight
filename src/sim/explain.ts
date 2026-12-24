@@ -61,7 +61,7 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
       f += st.fall * len;
       mule += sim.muleAt(sp.geo.cell[i]) * len;
       rain += c.rain * len;
-      const key = paved ? 'Road' : steep > 0.55 && c.ground < Ground.Shallow ? 'Steep ground' : c.ground === Ground.Open && c.trail > 0.35 ? 'Worn trail' : GROUND_NAMES[c.ground];
+      const key = paved ? 'Road' : steep > 0.42 && c.ground < Ground.Shallow ? 'Steep ground' : c.ground === Ground.Open && c.trail > 0.35 ? 'Worn trail' : GROUND_NAMES[c.ground];
       let t = tally.get(key);
       if (!t) tally.set(key, (t = { cells: 0, t: 0, base: 0, d: 0, f: 0 }));
       t.cells += len;

@@ -36,7 +36,9 @@ export interface Place {
   bays: number;
   benches: number;
   /** robots under assembly */
-  yard: { type: RobotType; done: number; total: number }[];
+  yard: { type: RobotType; done: number; total: number; group?: string | null }[];
+  /** keeps assembling this type for a group whenever it can */
+  auto: { type: RobotType; group: string | null } | null;
   received: number;
   sizeHist: number[];
 }

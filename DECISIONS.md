@@ -14,3 +14,6 @@ Newest last. Each entry is a call made without asking, and why.
 10. **Fleet allowance instead of money.** Robots cost goods from a base's stock, and Bridges caps the fleet by places connected and crates delivered.
 11. **Recovery never dead-ends.** A stranded robot can be helped by another; if nobody comes for a day and a half, a crew carries it home and its cargo is lost.
 12. **Generators need only goods the home city makes** (metals, resins, power cells), so the first link can always be built.
+13. **Waypoints instead of freehand drawing (asked for by the project owner, mid-build).** This overrides the brief's "routes are drawn freehand" and decision 4 above. The player clicks waypoints; the game finds the way between each pair for the chosen robot type and still shows time, battery and risk, with reasons, before anything is sent. Changing part of a lane works the same way. With an order open, the start is already set, so one click on the destination is enough.
+14. **The router weighs time against risk.** It prices the chance of a fall or an ambush in minutes, the same way dispatch does. It does not plan around battery: choosing where chargers go stays the player's problem.
+15. **Standing orders open once a first settlement joins,** and can serve any place that has taken 20 crates by hand. That keeps the manual start without making far cities a chore.

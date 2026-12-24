@@ -8,13 +8,13 @@
 
 ## Core model
 - Map: 480 x 300 cells, one cell is 100 m. One tick is 6 game seconds; at 1x speed one real second is one game minute.
-- Lanes: freehand lines between places. A lane passing near a place, site or other lane joins up with it, so the lanes form a graph.
+- Lanes: clicked waypoints with the route found between them (see DECISIONS 13). A lane passing near a place, site or other lane joins up with it, so the lanes form a graph.
 - Dispatch: a robot plans a trip over that graph from its position to pickup to drop-off, with battery stops at chargers.
 - Places hold stocks, make some goods, use others, and post orders for what runs low. Trust and size respond to how well they are supplied.
 - Building sites are demand nodes: they want materials and get them the same way places do.
 
 ## Stages (each ends playable, tested, playtested by one fresh agent, deployed)
-1. Map, three robot types, freehand lanes, deliveries, living economy, generators.
+1. Map, three robot types, lanes, deliveries, living economy, generators.
 2. Groups, standing orders, filters, alerts, lane editing.
 3. Roads, bridges, trails, rail and trains.
 4. Timefall, wear, recovery, MULEs, BT zones, events.

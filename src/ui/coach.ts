@@ -6,15 +6,17 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   const g = game;
   const s = g.sim.s;
   const first = s.stats.delivered === 0;
-  if (g.tool === 'edit')
-    return { text: g.stroke ? 'Rejoin the lane further along to finish' : 'Hold and drag from the lane, around the trouble, and back onto it' };
+  if (g.tool === 'edit') {
+    if (!g.stroke) return { text: 'Click the lane where the change should begin' };
+    return { text: 'Click waypoints around the trouble, then click the lane again to rejoin it' };
+  }
   if (g.tool === 'draw') {
     const d = g.draft;
-    const a = d?.src ? g.sim.nameOf(d.src) : '';
-    const b = d ? g.sim.nameOf(d.dst) : '';
-    if (!g.stroke) return { text: d ? `Hold and drag from ${a} to ${b}. Lines packed together are steep ground` : 'Hold and drag from any place or lane to another' };
-    if (g.stroke.end) return { text: 'Let go to finish the lane' };
-    return { text: 'You can let go, move the map and carry on from the end. Backspace undoes a piece' };
+    if (!g.stroke) return { text: 'Click a place or lane to start from' };
+    if (g.finishing()) return { text: 'Click to finish the lane here' };
+    if (g.stroke.ways.length) return { text: 'Click more waypoints, or a place or lane to finish. Backspace takes one back' };
+    if (d) return { text: `Click ${g.sim.nameOf(d.dst)} and the route finds its own way. Click points before it to steer` };
+    return { text: 'Click waypoints to steer the route, then a place or lane to finish' };
   }
   if (g.tool === 'generator') return { text: 'Click a spot on or beside a lane. Robots inside the circle can recharge' };
   if (first) {
@@ -30,6 +32,8 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
   if (!next) return null;
   const def = PLACE_DEFS.find((d) => d.key === next.key)!;
+  if (joined === 2 && !s.standing.length && !g.soDraft) return { text: 'Standing orders are open. In the Standing tab, set one between Harrow and ' + s.places.find((p) => p.joined && p.key !== 'harrow')!.name };
+  if (s.standing.length && !s.robots.some((r) => r.group)) return { text: 'No robot is in the group yet. In the Fleet tab, pick some and move them to it' };
   if (joined === 1 && next.trust > 6) return { text: `Keep supplying ${next.name}. At ${def.joinAt} trust it joins the network (now ${Math.floor(next.trust)})`, tone: 'goal' };
   return { text: `Next: connect ${next.name}. Trust ${Math.floor(next.trust)} of ${def.joinAt}`, tone: 'goal' };
 }

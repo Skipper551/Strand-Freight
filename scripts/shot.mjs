@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const seed = process.argv[2] ?? '1';
 const port = 4100 + Math.floor(Math.random() * 800);
-const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], { stdio: 'ignore', detached: true });
+const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort', ...(process.env.OUT ? ['--outDir', process.env.OUT] : [])], { stdio: 'ignore', detached: true });
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 860 } });
@@ -27,14 +27,13 @@ try {
   const at = (id) => p.evaluate((q) => { const l = game.locate(q); return [view.sx(l.x), view.sy(l.y)]; }, id);
   const [x0, y0] = await at(await p.evaluate(() => game.draft.src));
   const [x1, y1] = await at(await p.evaluate(() => game.draft.dst));
-  await p.mouse.move(x0, y0);
-  await p.mouse.down();
-  for (let i = 1; i <= 24; i++) {
-    const t = i / 24;
-    await p.mouse.move(x0 + (x1 - x0) * t + Math.sin(t * Math.PI) * 14, y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 26);
-    if (i === 17) { await p.waitForTimeout(300); await p.screenshot({ path: 'shots/3-draw.png' }); }
-  }
-  await p.mouse.up();
+  // One waypoint off to the side, then the destination.
+  await p.mouse.click(x0 + (x1 - x0) * 0.5 + 10, y0 + (y1 - y0) * 0.5 - 70);
+  await p.mouse.move(x1 - 60, y1 - 30, { steps: 4 });
+  await p.waitForTimeout(400);
+  await p.screenshot({ path: 'shots/3-draw.png' });
+  await p.mouse.move(x1, y1, { steps: 3 });
+  await p.mouse.click(x1, y1);
   await p.waitForTimeout(500);
   await p.screenshot({ path: 'shots/4-plan.png' });
   await p.click('.send');

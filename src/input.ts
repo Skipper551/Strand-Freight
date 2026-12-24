@@ -3,11 +3,10 @@ import type { View } from './render/view';
 import { wake } from './ui/audio';
 
 export function bindInput(c: HTMLCanvasElement, view: View) {
-  let mode: 'none' | 'pan' | 'stroke' = 'none';
+  let mode: 'none' | 'pan' = 'none';
   let px = 0;
   let py = 0;
   let moved = 0;
-  let space = false;
   const keys = new Set<string>();
 
   const pick = (x: number, y: number): Sel => {
@@ -44,9 +43,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     px = e.clientX;
     py = e.clientY;
     moved = 0;
-    const m = view.toMap(px, py);
-    if (e.button === 0 && !space && (game.tool === 'draw' || game.tool === 'edit') && game.strokeDown(m.x, m.y)) mode = 'stroke';
-    else mode = 'pan';
+    mode = 'pan';
   });
   c.addEventListener('pointermove', (e) => {
     view.mouse = { x: e.clientX, y: e.clientY };
@@ -63,24 +60,19 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
       }
       px = e.clientX;
       py = e.clientY;
-    } else if (mode === 'stroke') {
-      for (const q of e.getCoalescedEvents?.() ?? []) {
-        const k = view.toMap(q.clientX, q.clientY);
-        game.strokeMove(k.x, k.y);
-      }
-      game.strokeMove(m.x, m.y);
     } else if (game.screen === 'play') {
+      if (game.stroke) game.aimAt(m.x, m.y);
       const h = game.tool === 'none' ? pick(e.clientX, e.clientY) : null;
       if (h?.id !== game.hover?.id) game.hover = h;
       c.style.cursor = game.tool === 'none' ? (h ? 'pointer' : 'grab') : 'crosshair';
     }
   });
   const up = (e: PointerEvent) => {
-    if (mode === 'stroke') game.strokeUp();
-    else if (mode === 'pan' && moved <= 4 && e.button === 0 && game.screen === 'play') {
+    if (mode === 'pan' && moved <= 4 && e.button === 0 && game.screen === 'play') {
       const m = view.toMap(e.clientX, e.clientY);
       if (game.tool === 'none') game.select(pick(e.clientX, e.clientY));
-      else if (game.tool !== 'draw' && game.tool !== 'edit') game.placeAt(m.x, m.y);
+      else if (game.tool === 'draw' || game.tool === 'edit') game.clickAt(m.x, m.y);
+      else game.placeAt(m.x, m.y);
     }
     mode = 'none';
   };
@@ -119,10 +111,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     }
     if (e.code === 'Space') {
       e.preventDefault();
-      if (!e.repeat) {
-        if (game.stroke) space = true;
-        else game.togglePause();
-      }
+      if (!e.repeat) game.togglePause();
       return;
     }
     const n = '1234'.indexOf(e.key);
@@ -141,10 +130,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     if (e.key === '-') return view.zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.3);
     keys.add(e.code);
   });
-  addEventListener('keyup', (e) => {
-    if (e.code === 'Space') space = false;
-    keys.delete(e.code);
-  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
   let last = performance.now();
   const glide = (now: number) => {
