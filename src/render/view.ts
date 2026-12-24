@@ -1,0 +1,586 @@
+import { game } from '../game';
+import { GEN_RADIUS } from '../sim/graph';
+import { GOODS } from '../sim/goods';
+import { batteryCap } from '../sim/robotTypes';
+import { H, W } from '../sim/terrain';
+import type { Lane, Place, Robot, Struct } from '../sim/types';
+import { TerrainGL } from './terrainGL';
+
+export const C = {
+  net: '#ffb454', netDim: 'rgba(255,180,84,', ink: '#050b10', text: '#d9edf0', dim: '#87a5ad',
+  bad: '#ff6b5e', warn: '#ffd166', good: '#7fe0b0', cool: '#6fd6de',
+};
+export const FONT = '"IBM Plex Sans Condensed", "Arial Narrow", sans-serif';
+export const MONO = '"IBM Plex Mono", ui-monospace, monospace';
+
+export class View {
+  gl: TerrainGL;
+  x: CanvasRenderingContext2D;
+  dpr = 1;
+  w = 0;
+  h = 0;
+  private seenTrail = -1;
+  private seenVer = -1;
+  private seenSim: unknown = null;
+  private lastDyn = 0;
+  private powerFade = 0;
+  private lastTerrain = 0;
+  private lastCam = '';
+  time = 0;
+
+  constructor(private base: HTMLCanvasElement, private over: HTMLCanvasElement) {
+    this.gl = new TerrainGL(base);
+    this.x = over.getContext('2d')!;
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  }
+  resize() {
+    this.dpr = Math.min(2, devicePixelRatio || 1);
+    this.w = innerWidth;
+    this.h = innerHeight;
+    for (const c of [this.base, this.over]) {
+      c.width = Math.round(this.w * this.dpr);
+      c.height = Math.round(this.h * this.dpr);
+    }
+    this.lastCam = '';
+  }
+  sx = (x: number) => (x - game.cam.x) * game.cam.z + this.w / 2;
+  sy = (y: number) => (y - game.cam.y) * game.cam.z + this.h / 2;
+  toMap(px: number, py: number) {
+    return { x: (px - this.w / 2) / game.cam.z + game.cam.x, y: (py - this.h / 2) / game.cam.z + game.cam.y };
+  }
+  minZoom() {
+    return Math.max(1.2, Math.min(this.w / (W + 30), this.h / (H + 20)));
+  }
+  zoomAt(px: number, py: number, k: number) {
+    const c = game.cam;
+    const m = this.toMap(px, py);
+    c.z = Math.min(42, Math.max(this.minZoom(), c.z * k));
+    c.x = m.x - (px - this.w / 2) / c.z;
+    c.y = m.y - (py - this.h / 2) / c.z;
+    game.camTo = null;
+    this.clamp();
+  }
+  clamp() {
+    const c = game.cam;
+    c.x = Math.min(W, Math.max(0, c.x));
+    c.y = Math.min(H, Math.max(0, c.y));
+  }
+
+  frame(now: number, dt: number, alpha: number) {
+    this.time += dt;
+    const g = game;
+    const sim = g.sim;
+    if (this.seenSim !== sim) {
+      this.seenSim = sim;
+      this.gl.setTerrain(sim.terrain);
+      this.seenTrail = this.seenVer = -1;
+      this.lastCam = '';
+    }
+    if (g.camTo) {
+      const k = 1 - Math.exp(-dt * 6);
+      const z = g.camTo.z ?? g.cam.z;
+      g.cam.x += (g.camTo.x - g.cam.x) * k;
+      g.cam.y += (g.camTo.y - g.cam.y) * k;
+      g.cam.z *= Math.pow(z / g.cam.z, k);
+      if (Math.abs(g.camTo.x - g.cam.x) + Math.abs(g.camTo.y - g.cam.y) + Math.abs(z - g.cam.z) < 0.05) g.camTo = null;
+    }
+    if (g.screen === 'title') {
+      g.cam.z = Math.max(4, this.minZoom() * 1.6);
+      g.cam.x = W / 2 + Math.sin(now / 40000) * 120;
+      g.cam.y = 130 + Math.cos(now / 52000) * 40;
+    }
+    if ((this.seenTrail !== sim.trailVersion || this.seenVer !== sim.version) && now - this.lastDyn > 400) {
+      this.gl.setDynamic(sim.trail);
+      this.seenTrail = sim.trailVersion;
+      this.seenVer = sim.version;
+      this.lastDyn = now;
+      this.lastCam = '';
+    }
+    const showPower = g.tool === 'generator' || g.tool === 'draw' || g.tab === 'build';
+    const pf = this.powerFade + ((showPower ? 1 : 0) - this.powerFade) * Math.min(1, dt * 7);
+    this.powerFade = Math.abs(pf - (showPower ? 1 : 0)) < 0.01 ? (showPower ? 1 : 0) : pf;
+    const intro = g.introAt ? Math.min(1, (now - g.introAt) / 2600) : 1;
+    // The land only needs redrawing when the view moves, or a few times a second for its slow motion.
+    const cam = `${g.cam.x.toFixed(3)},${g.cam.y.toFixed(3)},${g.cam.z.toFixed(4)}`;
+    if (cam !== this.lastCam || intro < 1 || now - this.lastTerrain > 90) {
+      this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro);
+      this.lastCam = cam;
+      this.lastTerrain = now;
+    }
+    const x = this.x;
+    x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    x.clearRect(0, 0, this.w, this.h);
+    if (g.screen !== 'play') return;
+    x.globalAlpha = Math.min(1, Math.max(0, (intro - 0.35) * 2.2));
+    x.lineCap = 'round';
+    x.lineJoin = 'round';
+    if (this.powerFade > 0) this.power();
+    for (const l of sim.s.lanes) this.lane(l);
+    if (g.plan?.toDst && g.draft) this.route(g.plan);
+    this.selectedRoute();
+    for (const s of sim.s.structs) this.struct(s);
+    for (const p of sim.s.places) this.place(p);
+    this.robots(alpha);
+    this.stroke();
+    this.toolGhost();
+    x.globalAlpha = 1;
+  }
+
+  /** Reach of every charger, drawn as one merged outline. */
+  power() {
+    const x = this.x;
+    const spots = [
+      ...game.sim.bases().map((p) => [p.x, p.y, 6]),
+      ...game.sim.s.structs.filter((s) => s.kind === 'generator').map((s) => [s.x, s.y, s.state === 'done' ? GEN_RADIUS : -GEN_RADIUS]),
+    ];
+    const z = game.cam.z;
+    for (const [px, py, r] of spots) {
+      x.beginPath();
+      x.arc(this.sx(px), this.sy(py), Math.abs(r) * z, 0, 7);
+      x.fillStyle = C.netDim + `${(r > 0 ? 0.09 : 0.03) * this.powerFade})`;
+      x.fill();
+      x.strokeStyle = C.netDim + `${(r > 0 ? 0.55 : 0.35) * this.powerFade})`;
+      x.lineWidth = 1.2;
+      x.setLineDash(r > 0 ? [] : [4, 5]);
+      x.stroke();
+    }
+    x.setLineDash([]);
+  }
+
+  path(pts: number[], a = 0, b = pts.length / 2 - 1) {
+    const x = this.x;
+    x.beginPath();
+    const n = pts.length / 2;
+    const lo = Math.max(0, Math.min(a, b));
+    const hi = Math.min(n - 1, Math.max(a, b));
+    const at = (t: number): [number, number] => {
+      const i = Math.floor(t);
+      const j = Math.min(n - 1, i + 1);
+      const f = t - i;
+      return [this.sx(pts[2 * i] + (pts[2 * j] - pts[2 * i]) * f), this.sy(pts[2 * i + 1] + (pts[2 * j + 1] - pts[2 * i + 1]) * f)];
+    };
+    const step = game.cam.z < 3 ? 3 : 1;
+    x.moveTo(...at(lo));
+    for (let i = Math.floor(lo) + 1; i < hi; i += step) x.lineTo(this.sx(pts[2 * i]), this.sy(pts[2 * i + 1]));
+    x.lineTo(...at(hi));
+  }
+
+  lane(l: Lane) {
+    if (l.retired) return;
+    const x = this.x;
+    const sel = game.sel?.id === l.id;
+    const hov = game.hover?.id === l.id;
+    this.path(l.pts);
+    if (sel || hov) {
+      x.strokeStyle = C.netDim + (sel ? '.28)' : '.16)');
+      x.lineWidth = 9;
+      x.stroke();
+    }
+    x.strokeStyle = 'rgba(4,9,13,.55)';
+    x.lineWidth = 4;
+    x.stroke();
+    x.lineWidth = sel ? 2.2 : 1.5;
+    if (l.closed) {
+      x.strokeStyle = 'rgba(255,107,94,.75)';
+      x.setLineDash([3, 6]);
+    } else x.strokeStyle = C.netDim + (sel || hov ? '1)' : '.72)');
+    x.stroke();
+    x.setLineDash([]);
+  }
+
+  route(plan: NonNullable<typeof game.plan>) {
+    const x = this.x;
+    for (const [res, col] of [[plan.toSrc, 'rgba(111,214,222,.8)'], [plan.toDst, plan.ok ? '#fff1d8' : C.bad]] as const) {
+      if (!res) continue;
+      for (const l of res.legs) {
+        const lane = game.sim.lane(l.lane);
+        if (!lane) continue;
+        this.path(lane.pts, l.a, l.b);
+        x.strokeStyle = col;
+        x.lineWidth = 2.4;
+        x.setLineDash([8, 7]);
+        x.lineDashOffset = -this.time * 22 * (l.b >= l.a ? 1 : -1);
+        x.stroke();
+      }
+    }
+    x.setLineDash([]);
+  }
+
+  selectedRoute() {
+    const s = game.sel;
+    if (s?.kind !== 'robot') return;
+    const r = game.sim.robot(s.id);
+    if (!r) return;
+    r.legs.forEach((l, i) => {
+      const lane = game.sim.lane(l.lane);
+      if (!lane) return;
+      this.path(lane.pts, i === 0 && !r.at ? r.s : l.a, l.b);
+      this.x.strokeStyle = '#fff1d8';
+      this.x.lineWidth = 2;
+      this.x.stroke();
+    });
+  }
+
+  label(text: string, px: number, py: number, col: string, size = 13, weight = 500, align: CanvasTextAlign = 'center') {
+    const x = this.x;
+    x.font = `${weight} ${size}px ${FONT}`;
+    x.textAlign = align;
+    x.lineWidth = 3.5;
+    x.strokeStyle = 'rgba(4,9,13,.85)';
+    x.strokeText(text, px, py);
+    x.fillStyle = col;
+    x.fillText(text, px, py);
+  }
+
+  place(p: Place) {
+    const x = this.x;
+    const px = this.sx(p.x);
+    const py = this.sy(p.y);
+    if (px < -140 || py < -90 || px > this.w + 140 || py > this.h + 90) return;
+    const city = p.kind === 'city';
+    const R = (city ? 13 : 8.5) + Math.min(7, game.cam.z * 0.35) + (p.size - 1) * 1.6;
+    const sel = game.sel?.id === p.id || game.draft?.dst === p.id || game.draft?.src === p.id;
+    const hov = game.hover?.id === p.id;
+    const col = p.joined ? C.net : C.cool;
+    const shape = (r: number) => {
+      x.beginPath();
+      const n = city ? 6 : 4;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + (city ? 0 : 0);
+        x[i ? 'lineTo' : 'moveTo'](px + Math.cos(a) * r, py + Math.sin(a) * r);
+      }
+      x.closePath();
+    };
+    if (sel || hov) {
+      shape(R + 8 + (sel ? Math.sin(this.time * 4) * 1.5 : 0));
+      x.strokeStyle = p.joined ? C.netDim + '.55)' : 'rgba(111,214,222,.55)';
+      x.lineWidth = 1.5;
+      x.stroke();
+    }
+    shape(R);
+    x.fillStyle = 'rgba(6,14,20,.92)';
+    x.fill();
+    x.strokeStyle = col;
+    x.lineWidth = p.joined ? 2.2 : 1.4;
+    if (!p.joined) x.setLineDash([4, 3]);
+    x.stroke();
+    x.setLineDash([]);
+    shape(R * 0.42);
+    x.fillStyle = p.joined ? col : 'transparent';
+    x.fill();
+    x.stroke();
+    // Supply ring: how much of what it needs it is getting.
+    x.lineWidth = 2.5;
+    x.beginPath();
+    x.arc(px, py, R + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
+    x.strokeStyle = p.sat > 0.8 ? 'rgba(127,224,176,.85)' : p.sat > 0.55 ? 'rgba(255,209,102,.85)' : 'rgba(255,107,94,.9)';
+    x.stroke();
+    if (game.cam.z > 1.7 || city || sel || hov) this.label(p.name, px, py + R + 20, p.joined ? C.text : '#a9cfd4', city ? 15 : 13, city ? 600 : 500);
+    // Goods it is asking for.
+    const orders = game.sim.s.orders.filter((o) => o.node === p.id);
+    if (orders.length && game.cam.z > 3) {
+      const w = 13;
+      const x0 = px - ((orders.length - 1) * w) / 2;
+      orders.forEach((o, i) => {
+        const cx = x0 + i * w;
+        const cy = py - R - 13;
+        x.beginPath();
+        x.rect(cx - 4.5, cy - 4.5, 9, 9);
+        x.fillStyle = GOODS[o.good].color;
+        x.globalAlpha *= 0.95;
+        x.fill();
+        if (o.urgent || o.late) {
+          x.strokeStyle = o.late ? C.bad : '#fff';
+          x.lineWidth = 1.3;
+          x.strokeRect(cx - 6.5, cy - 6.5, 13, 13);
+        }
+      });
+    }
+  }
+
+  struct(s: Struct) {
+    const x = this.x;
+    const px = this.sx(s.x);
+    const py = this.sy(s.y);
+    const sel = game.sel?.id === s.id || game.draft?.dst === s.id;
+    const hov = game.hover?.id === s.id;
+    if (px < -200 || py < -200 || px > this.w + 200 || py > this.h + 200) return;
+    if (s.kind === 'generator' && (sel || hov || game.tool === 'generator')) {
+      x.beginPath();
+      x.arc(px, py, GEN_RADIUS * game.cam.z, 0, 7);
+      x.strokeStyle = C.netDim + '.45)';
+      x.lineWidth = 1;
+      x.setLineDash([5, 5]);
+      x.stroke();
+      x.setLineDash([]);
+    }
+    const r = Math.max(4.5, Math.min(9, game.cam.z * 0.7));
+    if (sel || hov) {
+      x.beginPath();
+      x.arc(px, py, r + 7, 0, 7);
+      x.strokeStyle = C.netDim + '.6)';
+      x.lineWidth = 1.5;
+      x.stroke();
+    }
+    x.beginPath();
+    x.arc(px, py, r, 0, 7);
+    x.fillStyle = 'rgba(6,14,20,.92)';
+    x.fill();
+    x.lineWidth = 1.6;
+    x.strokeStyle = s.state === 'done' ? C.net : '#9fc3ca';
+    if (s.state !== 'done') x.setLineDash([3, 3]);
+    x.stroke();
+    x.setLineDash([]);
+    if (s.kind === 'generator') {
+      x.beginPath();
+      x.moveTo(px + r * 0.15, py - r * 0.65);
+      x.lineTo(px - r * 0.38, py + r * 0.12);
+      x.lineTo(px + r * 0.02, py + r * 0.12);
+      x.lineTo(px - r * 0.12, py + r * 0.65);
+      x.lineTo(px + r * 0.4, py - r * 0.14);
+      x.lineTo(px, py - r * 0.14);
+      x.closePath();
+      x.fillStyle = s.state === 'done' ? C.net : '#9fc3ca';
+      x.fill();
+    }
+    if (s.state !== 'done') {
+      const f = s.state === 'build' ? s.progress : suppliedShare(s);
+      x.beginPath();
+      x.arc(px, py, r + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f);
+      x.strokeStyle = s.state === 'build' ? C.good : C.warn;
+      x.lineWidth = 2.4;
+      x.stroke();
+    }
+    if (game.cam.z > 7 || sel || hov) this.label(s.name, px, py + r + 16, C.dim, 12);
+  }
+
+  robots(alpha: number) {
+    const x = this.x;
+    const z = game.cam.z;
+    const parked = new Map<string, number>();
+    for (const r of game.sim.s.robots) {
+      const sel = game.sel?.id === r.id;
+      if (r.at) {
+        const n = (parked.get(r.at) ?? 0) + 1;
+        parked.set(r.at, n);
+        if (!sel && r.state !== 'stranded') continue;
+      }
+      const f = game.speed ? alpha : 1;
+      const wx = (r.px ?? r.x) + (r.x - (r.px ?? r.x)) * f;
+      const wy = (r.py ?? r.y) + (r.y - (r.py ?? r.y)) * f;
+      const px = this.sx(wx);
+      const py = this.sy(wy);
+      if (px < -20 || py < -20 || px > this.w + 20 || py > this.h + 20) continue;
+      this.robot(r, px, py, sel, z);
+    }
+    // Parked robots as a small count beside their place.
+    if (z > 2.2)
+      for (const [id, n] of parked) {
+        const nd = game.sim.node(id) ?? game.sim.struct(id);
+        if (!nd) continue;
+        const px = this.sx(nd.x) + 24 + Math.min(7, z * 0.35);
+        const py = this.sy(nd.y) - 2;
+        x.fillStyle = C.net;
+        const k = Math.min(n, 5);
+        for (let i = 0; i < k; i++) {
+          x.beginPath();
+          x.arc(px + 6 + i * 6, py, 2, 0, 7);
+          x.fill();
+        }
+        if (n > 5) this.label(String(n), px + 38, py + 4, C.net, 12, 600, 'left');
+      }
+  }
+
+  robot(r: Robot, px: number, py: number, sel: boolean, z: number) {
+    const x = this.x;
+    const g = r.group ? game.sim.s.groups.find((q) => q.id === r.group) : null;
+    const col = r.state === 'stranded' ? C.bad : (g?.color ?? '#fff1d8');
+    if (r.state === 'stranded') {
+      const t = (this.time * 0.8) % 1;
+      x.beginPath();
+      x.arc(px, py, 6 + t * 16, 0, 7);
+      x.strokeStyle = `rgba(255,107,94,${1 - t})`;
+      x.lineWidth = 2;
+      x.stroke();
+    }
+    if (sel) {
+      x.beginPath();
+      x.arc(px, py, 13, 0, 7);
+      x.strokeStyle = '#fff';
+      x.lineWidth = 1.4;
+      x.stroke();
+    }
+    if (z < 6 && !sel) {
+      x.beginPath();
+      x.arc(px, py, r.type === 'heavy' ? 3.2 : 2.5, 0, 7);
+      x.fillStyle = C.ink;
+      x.fill();
+      x.beginPath();
+      x.arc(px, py, r.type === 'heavy' ? 2.6 : 1.9, 0, 7);
+      x.fillStyle = col;
+      x.fill();
+      return;
+    }
+    const k = Math.max(0.85, Math.min(1.7, z / 13));
+    x.save();
+    x.translate(px, py);
+    x.rotate(r.heading);
+    x.scale(k, k);
+    const walk = r.state === 'move' && game.speed ? Math.sin(this.time * 9 + r.born) : 0;
+    x.strokeStyle = col;
+    x.fillStyle = C.ink;
+    x.lineWidth = 1.3;
+    if (r.type === 'light') {
+      for (const s of [-1, 1]) {
+        x.beginPath();
+        x.moveTo(0, s * 2);
+        x.lineTo(3 + s * walk * 2.5, s * 5.5);
+        x.lineTo(5 + s * walk * 3, s * 5);
+        x.stroke();
+      }
+      x.beginPath();
+      x.moveTo(5.5, 0);
+      x.lineTo(0, 3);
+      x.lineTo(-4.5, 2);
+      x.lineTo(-4.5, -2);
+      x.lineTo(0, -3);
+      x.closePath();
+    } else if (r.type === 'heavy') {
+      for (const [lx, s, p] of [[4, -1, 1], [4, 1, -1], [-4, -1, -1], [-4, 1, 1]]) {
+        x.beginPath();
+        x.moveTo(lx, s * 3.5);
+        x.lineTo(lx + p * walk * 1.8, s * 7.5);
+        x.stroke();
+      }
+      x.beginPath();
+      x.moveTo(8, -2);
+      x.lineTo(8, 2);
+      x.lineTo(5, 4.5);
+      x.lineTo(-6.5, 4.5);
+      x.lineTo(-6.5, -4.5);
+      x.lineTo(5, -4.5);
+      x.closePath();
+    } else {
+      x.fillStyle = col;
+      for (const lx of [-4, 0, 4]) for (const s of [-1, 1]) x.fillRect(lx - 1.2, s * 4 - 0.8, 2.6, 1.7);
+      x.fillStyle = C.ink;
+      x.beginPath();
+      x.moveTo(7.5, -1.2);
+      x.lineTo(7.5, 1.2);
+      x.lineTo(4, 3);
+      x.lineTo(-6, 3);
+      x.lineTo(-6, -3);
+      x.lineTo(4, -3);
+      x.closePath();
+    }
+    x.fill();
+    x.stroke();
+    if (r.cargo.length) {
+      x.fillStyle = GOODS[r.cargo[0].good].color;
+      const q = r.type === 'heavy' ? 5 : 3.4;
+      x.fillRect(-q, -q / 2, q, q);
+      if (r.cargo[1]) {
+        x.fillStyle = GOODS[r.cargo[1].good].color;
+        x.fillRect(0.4, -q / 2, q * 0.7, q);
+      }
+    }
+    x.restore();
+    if (r.battery < batteryCap(r) * 0.15 || r.wait) {
+      x.beginPath();
+      x.arc(px + 9, py - 9, 2.6, 0, 7);
+      x.fillStyle = r.wait ? C.warn : C.bad;
+      x.fill();
+    }
+    if (sel) this.label(r.name, px, py - 18, '#fff', 12, 600);
+  }
+
+  stroke() {
+    const s = game.stroke;
+    const x = this.x;
+    if (game.tool !== 'draw' && game.tool !== 'edit') return;
+    // Show where a line can start or should end.
+    const d = game.draft;
+    if (d && game.tool === 'draw') {
+      for (const [id, on] of [[d.src, !s], [d.dst, !!s]] as const) {
+        const p = id && on ? game.locate(id) : null;
+        if (!p) continue;
+        const t = (this.time * 0.9) % 1;
+        x.beginPath();
+        x.arc(this.sx(p.x), this.sy(p.y), 22 + t * 26, 0, 7);
+        x.strokeStyle = `rgba(255,241,216,${0.9 * (1 - t)})`;
+        x.lineWidth = 2;
+        x.stroke();
+      }
+    }
+    if (!s) return;
+    const flat: number[] = [];
+    for (const p of s.pts) flat.push(p.x, p.y);
+    if (s.end) flat.push(s.end.x, s.end.y);
+    if (flat.length < 4) return;
+    const line = (w: number, c: string) => {
+      x.beginPath();
+      for (let i = 0; i < flat.length; i += 2) x[i ? 'lineTo' : 'moveTo'](this.sx(flat[i]), this.sy(flat[i + 1]));
+      x.lineWidth = w;
+      x.strokeStyle = c;
+      x.stroke();
+    };
+    line(9, 'rgba(255,241,216,.13)');
+    line(2.6, s.end ? '#fff' : '#ffe3b3');
+    // Blocked stretches for the chosen robot, in red.
+    const info = game.strokeInfo;
+    if (info) {
+      const total = flat.length / 2;
+      let len = 0;
+      const cum = [0];
+      for (let i = 1; i < total; i++) cum.push((len += Math.hypot(flat[2 * i] - flat[2 * i - 2], flat[2 * i + 1] - flat[2 * i - 1])));
+      for (const b of info.survey.blocks) {
+        const f = info.survey.km * 10 > 0 ? len / Math.max(1, Math.round(info.survey.km * 10)) : 1;
+        x.beginPath();
+        let on = false;
+        for (let i = 0; i < total; i++) {
+          if (cum[i] < b.from * f - 0.8 || cum[i] > b.to * f + 0.8) continue;
+          x[on ? 'lineTo' : 'moveTo'](this.sx(flat[2 * i]), this.sy(flat[2 * i + 1]));
+          on = true;
+        }
+        x.lineWidth = 5;
+        x.strokeStyle = C.bad;
+        x.stroke();
+      }
+    }
+    const e = s.pts[s.pts.length - 1];
+    if (!s.end) {
+      x.beginPath();
+      x.arc(this.sx(e.x), this.sy(e.y), 6, 0, 7);
+      x.strokeStyle = '#fff';
+      x.lineWidth = 1.6;
+      x.stroke();
+    }
+  }
+
+  mouse = { x: -99, y: -99 };
+  toolGhost() {
+    if (game.tool !== 'generator') return;
+    const x = this.x;
+    x.beginPath();
+    x.arc(this.mouse.x, this.mouse.y, GEN_RADIUS * game.cam.z, 0, 7);
+    x.fillStyle = C.netDim + '.07)';
+    x.fill();
+    x.strokeStyle = C.netDim + '.8)';
+    x.lineWidth = 1.5;
+    x.stroke();
+    x.beginPath();
+    x.arc(this.mouse.x, this.mouse.y, 5, 0, 7);
+    x.stroke();
+  }
+}
+
+export function suppliedShare(s: Struct) {
+  let a = 0;
+  let b = 0;
+  for (const g of Object.keys(s.need) as (keyof typeof GOODS)[]) {
+    a += Math.min(s.got[g] ?? 0, s.need[g]!);
+    b += s.need[g]!;
+  }
+  return b ? a / b : 1;
+}

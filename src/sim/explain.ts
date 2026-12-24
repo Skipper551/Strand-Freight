@@ -1,0 +1,118 @@
+import { cellInfo } from './graph';
+import { laneGeo, type LaneGeo } from './lanes';
+import { blockReason, steepness, stepCost } from './move';
+import { batteryCap, ROBOT_TYPES, ROBOTS, type Kit } from './robotTypes';
+import type { Sim } from './sim';
+import { Ground, GROUND_NAMES } from './terrain';
+import type { Lane, Leg, RobotType } from './types';
+
+export interface Reason {
+  text: string;
+  tone: 'good' | 'plain' | 'warn' | 'bad';
+}
+export interface Survey {
+  km: number;
+  climb: number;
+  /** minutes under way */
+  t: number;
+  battery: number;
+  fall: number;
+  mule: number;
+  /** sample ranges it cannot cross */
+  blocks: { from: number; to: number; why: string }[];
+  reasons: Reason[];
+}
+
+const WHY = { scree: 'Scree', deep: 'Deep river', steep: 'Too steep', '': '' };
+
+type Tally = { cells: number; t: number; base: number; d: number; f: number };
+
+/** Walks a stretch and explains what it costs a robot, by kind of ground. */
+export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'step'>; geo: LaneGeo; a: number; b: number }[], load: number, cond = 95): Survey {
+  const out: Survey = { km: 0, climb: 0, t: 0, battery: 0, fall: 0, mule: 0, blocks: [], reasons: [] };
+  const tally = new Map<string, Tally>();
+  const spec = ROBOTS[kit.type];
+  let f = 0;
+  let mule = 0;
+  let rain = 0;
+  let n = 0;
+  for (const sp of spans) {
+    const a = Math.round(sp.a);
+    const b = Math.round(sp.b);
+    const dir = b >= a ? 1 : -1;
+    for (let i = a; i !== b; i += dir) {
+      const gi = dir > 0 ? i : i - 1;
+      const c = cellInfo(sim, sp.geo.cell[i], sp.geo.grade[gi] * dir);
+      const len = sp.lane.step;
+      n += len;
+      const why = blockReason(kit.type, c);
+      const steep = steepness(c) / spec.maxSteep;
+      const paved = c.bridge || (c.road > 0 && c.ground !== Ground.Deep);
+      if (c.grade > 0) out.climb += c.grade * len;
+      if (why) {
+        const last = out.blocks[out.blocks.length - 1];
+        if (last && Math.abs(last.to - i) <= 2 && last.why === WHY[why]) last.to = i;
+        else out.blocks.push({ from: i, to: i, why: WHY[why] });
+        continue;
+      }
+      const st = stepCost(kit.type, c, load, cond);
+      out.t += len / st.v;
+      out.battery += st.drain * len;
+      f += st.fall * len;
+      mule += sim.muleAt(sp.geo.cell[i]) * len;
+      rain += c.rain * len;
+      const key = paved ? 'Road' : steep > 0.55 && c.ground < Ground.Shallow ? 'Steep ground' : c.ground === Ground.Open && c.trail > 0.35 ? 'Worn trail' : GROUND_NAMES[c.ground];
+      let t = tally.get(key);
+      if (!t) tally.set(key, (t = { cells: 0, t: 0, base: 0, d: 0, f: 0 }));
+      t.cells += len;
+      t.t += len / st.v;
+      t.base += len / (spec.speed * (1 - 0.22 * load));
+      t.d += st.drain * len - spec.drain * (1 + 0.7 * load) * len;
+      t.f += st.fall * len;
+    }
+  }
+  out.km = n / 10;
+  out.fall = 1 - Math.exp(-f);
+  out.mule = 1 - Math.exp(-mule);
+  const cap = batteryCap(kit);
+  const list = [...tally.entries()].filter(([k]) => k !== 'Open ground').sort((p, q) => q[1].t - q[1].base + q[1].f * 200 - (p[1].t - p[1].base + p[1].f * 200));
+  for (const [k, t] of list.slice(0, 5)) {
+    const km = (t.cells / 10).toFixed(1);
+    const slow = Math.round((1 - t.base / t.t) * 100);
+    const bits: string[] = [];
+    if (slow >= 8) bits.push(`${slow}% slower`);
+    if (slow <= -5) bits.push(`${-slow}% faster`);
+    if (t.d / cap > 0.03) bits.push(`${Math.round((t.d / cap) * 100)}% more battery`);
+    if (t.f > 0.008) bits.push(`${pct(t.f)} fall risk`);
+    out.reasons.push({ text: `${k}, ${km} km${bits.length ? `: ${bits.join(', ')}` : ''}`, tone: slow <= -5 || k === 'Road' ? 'good' : t.f > 0.06 ? 'bad' : t.f > 0.02 || slow > 35 ? 'warn' : 'plain' });
+  }
+  if (load > 0.75) out.reasons.push({ text: `Heavy load: slower, and falls hurt more`, tone: 'plain' });
+  if (rain / Math.max(1, n) > 0.08) out.reasons.push({ text: 'Timefall on the way: slower, and it eats at cargo', tone: 'warn' });
+  if (out.mule > 0.02) out.reasons.push({ text: `MULE ground: ${pct(out.mule)} chance of an ambush`, tone: 'bad' });
+  return out;
+}
+
+export const pct = (f: number) => (f > 0 && f < 0.01 ? '<1%' : `${Math.round(f * 100)}%`);
+
+export function surveyLegs(sim: Sim, kit: Kit, legs: Leg[], load: number): Survey {
+  return survey(sim, kit, legs.map((l) => {
+    const lane = sim.lane(l.lane)!;
+    return { lane, geo: sim.geo(lane), a: l.a, b: l.b };
+  }), load);
+}
+
+/** Checks a line that is still being drawn. */
+export function surveyLine(sim: Sim, kit: Kit, line: Pick<Lane, 'pts' | 'step'>, load: number): Survey {
+  const geo = laneGeo(sim.terrain, line);
+  return survey(sim, kit, [{ lane: line, geo, a: 0, b: geo.n - 1 }], load);
+}
+
+/** Which robot types can use a lane from end to end. */
+export function laneAccess(sim: Sim, line: Pick<Lane, 'pts' | 'step'>): Record<RobotType, string> {
+  const out = {} as Record<RobotType, string>;
+  for (const t of ROBOT_TYPES) {
+    const s = surveyLine(sim, { type: t, spare: false, cover: false }, line, 0.5);
+    out[t] = s.blocks[0]?.why ?? '';
+  }
+  return out;
+}

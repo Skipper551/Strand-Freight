@@ -1,0 +1,312 @@
+import { BASE_RATE, buildGraph, GEN_RADIUS, type Graph } from './graph';
+import { GOODS, type GoodId, type Stock } from './goods';
+import { laneGeo, type LaneGeo } from './lanes';
+import { PLACE_DEFS } from './places';
+import { Rng } from './rng';
+import { generateTerrain, H, N, W, type Terrain } from './terrain';
+import type { Lane, LogEntry, Place, Robot, RobotType, State, Struct } from './types';
+import { economyTick, initialStock } from './economy';
+import { minuteRobots, stepRobot } from './robots';
+import { autoDispatch } from './dispatch';
+import { buildTick } from './build';
+import { ROBOTS, batteryCap } from './robotTypes';
+
+export const TICKS_PER_MIN = 10;
+export const DAY = 1440;
+
+export interface Node {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  /** a lane passing this close joins up */
+  r: number;
+  /** charging speed, 0 when it has none */
+  charge: number;
+  docks: number;
+  kind: 'city' | 'settlement' | 'site' | 'dc';
+}
+
+export class Sim {
+  terrain: Terrain;
+  trail = new Float32Array(N);
+  road = new Float32Array(N);
+  bridge = new Uint8Array(N);
+  /** 1 where a base or generator can charge robots */
+  power = new Uint8Array(N);
+  rng: Rng;
+  /** goods promised to and from each node, from live jobs */
+  incoming = new Map<string, Stock>();
+  reserved = new Map<string, Stock>();
+  /** bumps when lanes or structures change, so views can redraw */
+  version = 0;
+  trailVersion = 0;
+  pathCache = new Map<string, number>();
+  private _graph: Graph | null = null;
+  private _nodes: Node[] | null = null;
+  private _geo = new Map<string, LaneGeo>();
+  private _lanes = new Map<string, Lane>();
+
+  constructor(public s: State, terrain?: Terrain) {
+    this.terrain = terrain ?? generateTerrain(s.seed);
+    this.rng = new Rng(s.rng);
+    this.refresh();
+    this.recount();
+  }
+
+  get min() {
+    return this.s.tick / TICKS_PER_MIN;
+  }
+  get day() {
+    return Math.floor(this.min / DAY) + 1;
+  }
+
+  id(prefix: string) {
+    return prefix + this.s.nextId++;
+  }
+
+  lane(id: string) {
+    let l = this._lanes.get(id);
+    if (!l) {
+      l = this.s.lanes.find((q) => q.id === id);
+      if (l) this._lanes.set(id, l);
+    }
+    return l;
+  }
+  geo(l: Lane) {
+    let g = this._geo.get(l.id);
+    if (!g) this._geo.set(l.id, (g = laneGeo(this.terrain, l)));
+    return g;
+  }
+  graph() {
+    return (this._graph ??= buildGraph(this));
+  }
+
+  /** Call after any change to lanes, sites or structures. */
+  refresh() {
+    this._graph = null;
+    this._nodes = null;
+    this._lanes.clear();
+    this.pathCache.clear();
+    for (const k of [...this._geo.keys()]) if (!this.s.lanes.some((l) => l.id === k)) this._geo.delete(k);
+    this.road.fill(0);
+    this.bridge.fill(0);
+    this.power.fill(0);
+    const cover = (x: number, y: number, r: number) => {
+      for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(H - 1, y + r); yy++)
+        for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(W - 1, x + r); xx++)
+          if (Math.hypot(xx + 0.5 - x, yy + 0.5 - y) <= r) this.power[yy * W + xx] = 1;
+    };
+    for (const p of this.s.places) if (p.kind === 'city' && p.joined) cover(p.x, p.y, 6);
+    for (const st of this.s.structs) {
+      if (st.state !== 'done') continue;
+      if (st.kind === 'generator') cover(st.x, st.y, GEN_RADIUS);
+      if (st.kind === 'road' || st.kind === 'bridge')
+        for (const c of st.cells!) {
+          const q = 0.4 + 0.6 * Math.min(1, st.cond / 70);
+          this.road[c] = Math.max(this.road[c], q);
+          if (st.kind === 'bridge') this.bridge[c] = 1;
+        }
+    }
+    this.version++;
+  }
+
+  nodes(): Node[] {
+    if (this._nodes) return this._nodes;
+    const out: Node[] = this.s.places.map((p) => ({
+      id: p.id, name: p.name, x: p.x, y: p.y, r: p.kind === 'city' ? 5 : 3.5,
+      charge: p.kind === 'city' && p.joined ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
+    }));
+    for (const s of this.s.structs)
+      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: 2.6, charge: 0, docks: 2, kind: 'site' });
+    return (this._nodes = out);
+  }
+  node(id: string) {
+    return this.nodes().find((n) => n.id === id);
+  }
+  /** Charging speed at a stop, 0 when it has none. */
+  chargeAt(id: string) {
+    return this.graph().verts.get(id)?.charge ?? 0;
+  }
+  place(id: string) {
+    return this.s.places.find((p) => p.id === id);
+  }
+  struct(id: string) {
+    return this.s.structs.find((p) => p.id === id);
+  }
+  robot(id: string) {
+    return this.s.robots.find((r) => r.id === id);
+  }
+  nameOf(id: string) {
+    return this.place(id)?.name ?? this.struct(id)?.name ?? 'a removed site';
+  }
+
+  /** Rain intensity 0..1 over a cell. Filled in by the weather system. */
+  rainAt(_cell: number): number {
+    return 0;
+  }
+  /** Chance per cell of a MULE ambush. */
+  muleAt(_cell: number): number {
+    return 0;
+  }
+
+  log(kind: LogEntry['kind'], text: string, at?: { ref?: string; x?: number; y?: number }) {
+    const last = this.s.log[this.s.log.length - 1];
+    if (last && last.text === text && this.min - last.t < 240) {
+      last.n = (last.n ?? 1) + 1;
+      last.t = this.min;
+      return;
+    }
+    this.s.log.push({ t: this.min, kind, text, ...at });
+    if (this.s.log.length > 160) this.s.log.splice(0, 40);
+  }
+
+  /** Recounts goods on their way in and promised out. */
+  recount() {
+    this.incoming.clear();
+    this.reserved.clear();
+    const add = (m: Map<string, Stock>, n: string, g: GoodId, q: number) => {
+      let s = m.get(n);
+      if (!s) m.set(n, (s = {}));
+      s[g] = (s[g] ?? 0) + q;
+    };
+    for (const r of this.s.robots) {
+      if (r.job?.kind === 'haul') {
+        if (r.job.phase === 'toSrc') for (const i of r.job.items) add(this.reserved, r.job.src!, i.good, i.qty);
+        for (const i of r.job.phase === 'toSrc' ? r.job.items : r.cargo) add(this.incoming, r.job.dst, i.good, i.qty);
+      }
+    }
+  }
+  due(node: string, g: GoodId) {
+    return this.incoming.get(node)?.[g] ?? 0;
+  }
+  held(node: string, g: GoodId) {
+    return this.reserved.get(node)?.[g] ?? 0;
+  }
+
+  /** Crates a place aims to keep of something it uses. */
+  target(p: Place, g: GoodId) {
+    const def = PLACE_DEFS.find((d) => d.key === p.key)!;
+    return Math.max(4, (def.uses[g] ?? 0) * p.size * 2);
+  }
+  /** Crates still wanted at a node, counting what is on the way. */
+  want(node: string, g: GoodId): number {
+    const p = this.place(node);
+    if (p) {
+      const def = PLACE_DEFS.find((d) => d.key === p.key)!;
+      if (!def.uses[g]) return 0;
+      return Math.max(0, this.target(p, g) - (p.stock[g] ?? 0) - this.due(node, g));
+    }
+    const s = this.struct(node);
+    if (s && s.state === 'supply') return Math.max(0, (s.need[g] ?? 0) - (s.got[g] ?? 0) - this.due(node, g));
+    return 0;
+  }
+  /** Crates a place can give away right now. */
+  spare(node: string, g: GoodId): number {
+    const p = this.place(node);
+    if (!p || !p.joined) return 0;
+    const def = PLACE_DEFS.find((d) => d.key === p.key)!;
+    const keep = (def.uses[g] ?? 0) * p.size * 0.5;
+    return Math.max(0, Math.floor((p.stock[g] ?? 0) - keep - this.held(node, g)));
+  }
+
+  fleetCap() {
+    const j = this.s.places.filter((p) => p.joined);
+    const cities = j.filter((p) => p.kind === 'city').length - 1;
+    return Math.min(140, 4 + (j.length - 1 - cities) * 3 + cities * 12 + Math.floor(Math.sqrt(this.s.stats.delivered / 14)));
+  }
+  bases() {
+    return this.s.places.filter((p) => p.kind === 'city' && p.joined);
+  }
+
+  spawnRobot(type: RobotType, at: string, cond = 100): Robot {
+    const n = this.node(at)!;
+    const num = this.s.robots.filter((r) => r.type === type).reduce((m, r) => Math.max(m, +r.name.split('-')[1]), 0) + 1;
+    const r: Robot = {
+      id: this.id('r'), type, name: `${ROBOTS[type].code}-${String(num).padStart(2, '0')}`, group: null,
+      battery: ROBOTS[type].battery, cond, spare: false, cover: false, at, x: n.x, y: n.y, heading: 0,
+      state: 'idle', timer: 0, wait: '', waitSince: 0, legs: [], s: 0, v: 0, drain: 0, job: null, cargo: [],
+      quality: 1, odo: 0, hauled: 0, born: this.min, target: 0, stops: [],
+    };
+    r.battery = batteryCap(r);
+    this.s.robots.push(r);
+    return r;
+  }
+
+  step() {
+    const s = this.s;
+    s.tick++;
+    for (const r of s.robots) stepRobot(this, r);
+    if (s.tick % TICKS_PER_MIN === 0) {
+      const m = s.tick / TICKS_PER_MIN;
+      minuteRobots(this);
+      if (m % 5 === 0) {
+        this.recount();
+        autoDispatch(this);
+      }
+      if (m % 10 === 0) {
+        buildTick(this, 10);
+        economyTick(this, 10);
+      }
+      if (m % 60 === 0) {
+        // Trails fade slowly when nobody walks them.
+        for (let i = 0; i < N; i++) if (this.trail[i] > 0) this.trail[i] = Math.max(0, this.trail[i] * 0.9965 - 0.00005);
+        this.trailVersion++;
+        this.dropRetired();
+      }
+      if (m % DAY === 0) this.endDay();
+    }
+    s.rng = this.rng.s;
+  }
+
+  private dropRetired() {
+    const used = new Set<string>();
+    for (const r of this.s.robots) for (const l of r.legs) used.add(l.lane);
+    const before = this.s.lanes.length;
+    this.s.lanes = this.s.lanes.filter((l) => !l.retired || used.has(l.id));
+    if (this.s.lanes.length !== before) this._lanes.clear();
+  }
+
+  private endDay() {
+    const s = this.s;
+    const j = s.places.filter((p) => p.joined);
+    const avg = (f: (p: Place) => number) => j.reduce((a, p) => a + f(p), 0) / j.length;
+    s.stats.days.push({
+      day: this.day - 1, delivered: s.stats.delivered, robots: s.robots.length,
+      size: s.places.reduce((a, p) => a + p.size, 0), sat: avg((p) => p.sat), trust: avg((p) => p.trust),
+    });
+    for (const p of s.places) {
+      p.sizeHist.push(+p.size.toFixed(2));
+      if (p.sizeHist.length > 60) p.sizeHist.shift();
+    }
+  }
+}
+
+export function newGame(seed: number): Sim {
+  const terrain = generateTerrain(seed);
+  const places: Place[] = PLACE_DEFS.map((d, i) => ({
+    id: `p${i}`, key: d.key, name: d.name, kind: d.kind, x: terrain.sites[i].x, y: terrain.sites[i].y,
+    size: 1, trust: i === 0 ? 45 : 5, joined: i === 0, stock: initialStock(d, i === 0), fill: {}, sat: 0.6,
+    effects: [], docks: d.kind === 'city' ? 6 : 3, bays: d.kind === 'city' ? 6 : 0, benches: d.kind === 'city' ? 2 : 0,
+    yard: [], received: 0, sizeHist: [],
+  }));
+  const s: State = {
+    v: 1, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],
+    orders: [], groups: [], standing: [], log: [],
+    stats: { delivered: 0, lost: 0, kgkm: 0, late: 0, onTime: 0, falls: 0, days: [] }, milestones: {},
+  };
+  const sim = new Sim(s, terrain);
+  sim.spawnRobot('light', 'p0');
+  sim.spawnRobot('light', 'p0');
+  sim.spawnRobot('heavy', 'p0');
+  economyTick(sim, 0);
+  sim.s.rng = sim.rng.s;
+  return sim;
+}
+
+export function canAfford(p: Place, cost: Stock) {
+  return (Object.keys(cost) as GoodId[]).every((g) => (p.stock[g] ?? 0) >= cost[g]!);
+}
+export const stockText = (c: Stock) =>
+  (Object.keys(c) as GoodId[]).filter((g) => c[g]).map((g) => `${Math.ceil(c[g]!)} ${GOODS[g].name.toLowerCase()}`).join(', ');
+export type { Struct };

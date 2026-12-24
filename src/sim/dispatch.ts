@@ -1,0 +1,228 @@
+import { CAUTION, findPath, toCharger, type PathResult } from './graph';
+import { GOOD_IDS, GOODS, kgOf, type GoodId } from './goods';
+import { giveJob, isFree, sendHome, startRescue } from './robots';
+import { batteryCap, payload, type Kit } from './robotTypes';
+import type { Sim } from './sim';
+import type { Group, Item, Robot } from './types';
+
+export function cautionOf(sim: Sim, r: { group?: string | null }) {
+  const g = r.group ? sim.s.groups.find((q) => q.id === r.group) : null;
+  return CAUTION[g?.caution ?? 'balanced'];
+}
+
+export interface TripPlan {
+  ok: boolean;
+  /** why it cannot go, or what to watch for */
+  why: string;
+  toSrc: PathResult | null;
+  toDst: PathResult | null;
+  /** minutes until the goods are handed over */
+  time: number;
+  /** battery left at the destination, in units */
+  left: number;
+  cap: number;
+  fall: number;
+  mule: number;
+  /** battery needed from the destination to the closest charger */
+  home: number;
+  stops: number;
+}
+
+const loadMin = (kg: number) => 4 + kg / 28;
+
+/** Works out a full trip before anything is sent: collect, deliver, and still reach a charger. */
+export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: Item[], battery = r.battery): TripPlan {
+  const cap = batteryCap(r);
+  const kg = kgOf(items);
+  const load = kg / payload(r);
+  const res: TripPlan = { ok: false, why: '', toSrc: null, toDst: null, time: 0, left: 0, cap, fall: 0, mule: 0, home: 0, stops: 0 };
+  const caution = cautionOf(sim, r);
+  if (!r.at) {
+    res.why = 'Robot is out on a job';
+    return res;
+  }
+  if (load > 1.001) {
+    res.why = `Too heavy: ${Math.round(kg)} kg, it can take ${Math.round(payload(r))} kg`;
+    return res;
+  }
+  const nm = (id: string) => sim.nameOf(id);
+  let b = battery;
+  if (r.at !== src) {
+    res.toSrc = findPath(sim, r, { at: r.at }, src, b, 0, { caution });
+    if (!res.toSrc) {
+      const any = findPath(sim, r, { at: r.at }, src, 1e6, 0, { ignoreBattery: true });
+      res.why = any ? `Not enough battery to reach ${nm(src)}. It needs a charger on the way` : `No route from ${nm(r.at)} to ${nm(src)}`;
+      return res;
+    }
+    b = res.toSrc.battery;
+    res.time += res.toSrc.t;
+  }
+  res.time += loadMin(kg);
+  const home = toCharger(sim, r, dst) * 1.08;
+  res.home = home;
+  const ch = sim.node(src)?.charge ?? 0;
+  void ch;
+  res.toDst = findPath(sim, r, { at: src }, dst, b, load, { caution, reserve: home });
+  if (!res.toDst) {
+    const loose = findPath(sim, r, { at: src }, dst, b, load, { caution });
+    if (loose) {
+      res.toDst = loose;
+      res.why = `It would arrive with ${Math.round((loose.battery / cap) * 100)}% battery and not make it back to a charger`;
+      res.left = loose.battery;
+    } else {
+      const any = findPath(sim, r, { at: src }, dst, 1e6, load, { ignoreBattery: true });
+      res.why = any
+        ? `Battery runs out before ${nm(dst)}. Build a generator on the way, or lighten the load`
+        : `No route from ${nm(src)} to ${nm(dst)} that this robot can cross`;
+      return res;
+    }
+  } else res.ok = true;
+  res.time += res.toDst.t + loadMin(kg);
+  res.left = res.toDst.battery;
+  res.stops = res.toDst.stops.length + (res.toSrc?.stops.length ?? 0);
+  res.fall = 1 - (1 - res.toDst.fall) * (1 - (res.toSrc?.fall ?? 0));
+  res.mule = res.toDst.mule;
+  return res;
+}
+
+export function haul(sim: Sim, r: Robot, src: string, dst: string, items: Item[], due: number, so?: string): boolean {
+  const ok = giveJob(sim, r, { kind: 'haul', src, dst, items: items.map((i) => ({ ...i })), phase: 'toSrc', due, so, started: sim.min });
+  if (ok) sim.recount();
+  return ok;
+}
+
+/** Trip minutes between two nodes for a kind of robot on a full battery. Cached until the map changes. */
+export function tripTime(sim: Sim, kit: Kit, from: string, to: string, load: number): number {
+  if (from === to) return 0;
+  const k = `${kit.type}${+kit.spare}${from}>${to}${load > 0.5 ? 1 : 0}`;
+  let t = sim.pathCache.get(k);
+  if (t === undefined) {
+    const res = Math.min(toCharger(sim, kit, to) * 1.08, 1e5);
+    const p = findPath(sim, kit, { at: from }, to, batteryCap(kit), load > 0.5 ? 0.9 : 0, { reserve: res });
+    t = p ? p.t : Infinity;
+    sim.pathCache.set(k, t);
+  }
+  return t;
+}
+
+/** Share of a node's need for something still uncovered, 0..1. */
+export function shortage(sim: Sim, node: string, g: GoodId): number {
+  const p = sim.place(node);
+  if (p) return Math.min(1, sim.want(node, g) / sim.target(p, g));
+  const s = sim.struct(node);
+  return s?.need[g] ? Math.min(1, sim.want(node, g) / s.need[g]!) : 0;
+}
+
+/** Fills a robot with what the destination misses most and the source can spare. */
+export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | null, level = 1): { items: Item[]; urgency: number } {
+  const cap = payload(r);
+  const list = (only ? [only] : GOOD_IDS)
+    .map((g) => {
+      const p = sim.place(dst);
+      const cut = p ? sim.target(p, g) * (1 - level) : 0;
+      return { g, want: Math.floor(sim.want(dst, g) - cut + 0.5), spare: sim.spare(src, g), u: shortage(sim, dst, g) };
+    })
+    .filter((c) => c.want >= 1 && c.spare >= 1)
+    .sort((a, b) => b.u - a.u);
+  const items: Item[] = [];
+  let kg = 0;
+  let us = 0;
+  for (const c of list.slice(0, 3)) {
+    const q = Math.min(c.want, c.spare, Math.floor((cap - kg) / GOODS[c.g].kg));
+    if (q < 1) continue;
+    items.push({ good: c.g, qty: q });
+    kg += q * GOODS[c.g].kg;
+    us += c.u * q * GOODS[c.g].kg;
+  }
+  return { items, urgency: kg ? us / kg : 0 };
+}
+
+const PRIO = { 1: 0.45, 2: 1, 3: 2.4 };
+
+/** Gives work to free robots that belong to a group. */
+export function autoDispatch(sim: Sim) {
+  const s = sim.s;
+  if (!s.groups.length) return;
+  const free = s.robots.filter((r) => r.group && isFree(r));
+  if (!free.length) return;
+  // Take turns when there are many. Derived from the clock so replays match.
+  const cursor = Math.floor(sim.min / 5) * 12;
+  for (let k = 0; k < Math.min(free.length, 12); k++) {
+    const r = free[(cursor + k) % free.length];
+    assign(sim, r, s.groups.find((g) => g.id === r.group)!);
+  }
+}
+
+function assign(sim: Sim, r: Robot, g: Group) {
+  const s = sim.s;
+  if (!g) return;
+  const base = sim.place(r.at!)?.kind === 'city' && sim.place(r.at!)!.joined;
+  if (r.cond < 45) {
+    if (!base) sendHome(sim, r);
+    return;
+  }
+  if (base && (r.spare !== g.spare || r.cover !== g.cover)) {
+    r.spare = g.spare;
+    r.cover = g.cover;
+    r.battery = Math.min(r.battery, batteryCap(r));
+  }
+  if (g.rescue) {
+    let near: Robot | null = null;
+    let nd = Infinity;
+    for (const t of s.robots) {
+      if (t.state !== 'stranded' || (t.rescuer && sim.robot(t.rescuer)?.job?.kind === 'rescue')) continue;
+      const d = Math.hypot(t.x - r.x, t.y - r.y);
+      if (d < nd) {
+        nd = d;
+        near = t;
+      }
+    }
+    if (near && startRescue(sim, r, near)) return;
+  }
+  interface Cand { src: string; dst: string; items: Item[]; so?: string; score: number }
+  const cands: Cand[] = [];
+  const consider = (src: string, dst: string, only: GoodId | null, weight: number, level: number, so?: string) => {
+    const lead = tripTime(sim, r, r.at!, src, 0);
+    if (lead === Infinity) return 'unreachable';
+    const p = pack(sim, r, src, dst, only, level);
+    if (!p.items.length) return 'nothing';
+    const load = kgOf(p.items) / payload(r);
+    const small = load < 0.35 && p.urgency < 0.75 && !sim.struct(dst);
+    if (small) return 'small';
+    const trip = tripTime(sim, r, src, dst, load);
+    if (trip === Infinity) return 'range';
+    const score = (weight * (0.25 + p.urgency) * (0.3 + load) * 100) / (lead + trip + 25);
+    cands.push({ src, dst, items: p.items, so, score });
+    return 'ok';
+  };
+  for (const o of s.standing) {
+    if (o.group !== g.id || o.paused) continue;
+    const res = [consider(o.a, o.b, o.good, PRIO[o.priority], o.level, o.id)];
+    if (o.both) res.push(consider(o.b, o.a, o.good, PRIO[o.priority], o.level, o.id));
+    o.note = res.includes('ok')
+      ? ''
+      : res.includes('range')
+        ? 'Out of battery range, or no route this group can cross'
+        : res.includes('unreachable')
+          ? 'Cannot reach the pickup'
+          : res.includes('small')
+            ? 'Waiting for a load worth sending'
+            : 'Both ends are stocked, or the source has nothing to spare';
+  }
+  if (g.build)
+    for (const st of s.structs) {
+      if (st.state !== 'supply') continue;
+      for (const p of s.places) if (p.joined) consider(p.id, st.id, null, 1.6, 1);
+    }
+  cands.sort((p, q) => q.score - p.score);
+  for (const c of cands.slice(0, 4)) {
+    // The scores assume a full battery. Check the whole trip with the charge it really has.
+    if (planTrip(sim, r, c.src, c.dst, c.items).ok && haul(sim, r, c.src, c.dst, c.items, 1e12, c.so)) return;
+  }
+  if (cands.length && !base) {
+    sendHome(sim, r);
+    return;
+  }
+  // Nothing to do: wait at the group's base, or go there if somewhere without power.
+  if (r.at !== g.home && (!base || sim.min - r.waitSince > 60)) sendHome(sim, r);
+}
