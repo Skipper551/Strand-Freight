@@ -251,14 +251,32 @@ export function railhead(sim: Sim, s: Struct): Pt | null {
 
 // Trains -----------------------------------------------------------------------------------------
 
+/** The closest city along open track that has the parts for a train, or why there is none. */
+export function trainYard(sim: Sim, l: RailLine, at: string): Place | string {
+  const list = [at];
+  let why = '';
+  for (let i = 0; i < list.length; i++) {
+    const p = sim.place(list[i])!;
+    if (p.kind === 'city') {
+      const g = (Object.keys(TRAIN_COST) as GoodId[]).find((k) => (p.stock[k] ?? 0) < TRAIN_COST[k]!);
+      if (!g) return p;
+      why ||= `${p.name} is short of ${GOODS[g].name.toLowerCase()} for a train (${Math.floor(p.stock[g] ?? 0)} of ${TRAIN_COST[g]})`;
+    }
+    for (const r of sim.s.rails) {
+      const o = r.a === list[i] ? r.b : r.b === list[i] ? r.a : '';
+      if (o && !list.includes(o) && (r === l || isOpen(sim, r))) list.push(o);
+    }
+  }
+  return why || 'Trains are assembled in cities, and no city has track to this line';
+}
+
 export function buildTrain(sim: Sim, lineId: string, at: string): string {
   const l = sim.rail(lineId);
-  const p = sim.place(at);
-  if (!l || !p) return 'No such line';
+  if (!l || !sim.place(at)) return 'No such line';
   if (!isOpen(sim, l)) return 'The line has to be finished first';
   if (sim.s.trains.filter((t) => t.line === l.id).length >= TRAINS_PER_LINE) return `${TRAINS_PER_LINE} trains are all one line can hold`;
-  for (const g of Object.keys(TRAIN_COST) as GoodId[])
-    if ((p.stock[g] ?? 0) < TRAIN_COST[g]!) return `${p.name} is short of ${GOODS[g].name.toLowerCase()} for a train (${Math.floor(p.stock[g] ?? 0)} of ${TRAIN_COST[g]})`;
+  const p = trainYard(sim, l, at);
+  if (typeof p === 'string') return p;
   for (const g of Object.keys(TRAIN_COST) as GoodId[]) p.stock[g]! -= TRAIN_COST[g]!;
   const num = sim.s.trains.reduce((m, t) => Math.max(m, +t.name.slice(3)), 0) + 1;
   const side = l.a === at ? 0 : 1;
@@ -275,15 +293,18 @@ const other = (l: RailLine, at: string) => (l.a === at ? l.b : l.a);
 /** Kilograms at one station that the other end is asking for. */
 function waiting(sim: Sim, from: string, to: string): number {
   let kg = 0;
-  for (const g of GOOD_IDS) kg += Math.min(sim.give(from, to, g), sim.want(to, g)) * GOODS[g].kg;
+  for (const g of GOOD_IDS) kg += Math.min(sim.give(from, to, g), sim.want(to, g, from)) * GOODS[g].kg;
   return kg;
 }
 
+/** Something on board is about to run out at the far end. */
+const urgent = (sim: Sim, t: Train, to: string) => t.cargo.some((c) => c.qty >= 4 && (sim.place(to)!.stock[c.good] ?? 0) < sim.target(sim.place(to)!, c.good) * 0.25);
+
 /** Puts whatever the far end lacks most on board, up to capacity. */
 function loadTrain(sim: Sim, t: Train, p: Place, to: string) {
-  const list = GOOD_IDS.map((g) => ({ g, q: Math.floor(Math.min(sim.give(p.id, to, g), sim.want(to, g))) }))
+  const list = GOOD_IDS.map((g) => ({ g, q: Math.floor(Math.min(sim.give(p.id, to, g), sim.want(to, g, p.id))) }))
     .filter((c) => c.q >= 1)
-    .sort((a, b) => sim.want(to, b.g) / sim.target(sim.place(to)!, b.g) - sim.want(to, a.g) / sim.target(sim.place(to)!, a.g));
+    .sort((a, b) => sim.want(to, b.g, p.id) / sim.target(sim.place(to)!, b.g) - sim.want(to, a.g, p.id) / sim.target(sim.place(to)!, a.g));
   let room = TRAIN_KG - kgOf(t.cargo);
   for (const c of list) {
     const q = Math.min(c.q, Math.floor(room / GOODS[c.g].kg));
@@ -342,7 +363,7 @@ export function minuteTrains(sim: Sim) {
       go = sim.min >= t.nextAt && waited >= 20;
       t.wait = go ? '' : `${Math.round(share * 100)}% loaded, leaves in ${Math.max(1, Math.round((t.nextAt - sim.min) / 60))}h`;
     } else {
-      go = waited >= 20 && (share >= 0.8 || (waited >= 90 && waiting(sim, to, t.at) > TRAIN_KG * 0.5) || (waited >= 480 && share > 0.05));
+      go = waited >= 20 && (share >= 0.8 || (waited >= 90 && waiting(sim, to, t.at) > TRAIN_KG * 0.5) || (waited >= 60 && urgent(sim, t, to)) || (waited >= 180 && share > 0.05));
       t.wait = go ? '' : `Waiting to fill up, ${Math.round(share * 100)}% loaded`;
     }
     if (!go) continue;

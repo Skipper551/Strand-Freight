@@ -173,7 +173,7 @@ const COLORS = ['#ffb454', '#6ee7c8', '#c7a6ff', '#ff8f8f', '#8fc7ff', '#e8e27a'
 export function addGroup(sim: Sim, name = ''): Group {
   const n = sim.s.groups.length;
   const g: Group = {
-    id: sim.id('g'), name: name || `Group ${String.fromCharCode(65 + (n % 26))}`, color: COLORS[n % COLORS.length], home: sim.s.places[0].id,
+    id: sim.id('g'), name: name || `Group ${String.fromCharCode(65 + (n % 26))}`, color: COLORS[n % COLORS.length], home: '',
     build: false, rescue: true, caution: 'balanced', spare: false, cover: false,
   };
   sim.s.groups.push(g);

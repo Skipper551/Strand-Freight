@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { drawLane, layRail, newGame, run } from '../scripts/botlib';
 import { buildTrain } from '../src/sim/rail';
-import { capacity, centreCost, extend, FIRST, fits, holds, idleWhy, limits, placeCentre, removeCentre, serves, total } from '../src/sim/centre';
+import { baseCrew, capacity, centreCost, extend, farCrew, FIRST, fits, holds, idleWhy, limits, placeCentre, removeCentre, serves, STORE_BLOCK, total } from '../src/sim/centre';
 import { addGroup, addStanding, buildAt, sendHaul, setGroup } from '../src/sim/commands';
 import type { GoodId } from '../src/sim/goods';
 import { deserialize, serialize } from '../src/sim/save';
@@ -30,7 +30,7 @@ describe('distribution centres', () => {
     const sim = newGame(1);
     const mods = { docks: 3, bays: 5, benches: 2, store: 4 };
     const c = centre(sim, 'p0', 'p3', mods);
-    expect([c.docks, c.bays, c.benches, capacity(c)]).toEqual([3, 5, 2, 240]);
+    expect([c.docks, c.bays, c.benches, capacity(c)]).toEqual([3, 5, 2, 4 * STORE_BLOCK]);
     expect(sim.bases().some((b) => b.id === c.id)).toBe(true);
     expect(sim.chargeAt(c.id)).toBeGreaterThan(0);
     expect(sim.struct(c.id)).toBeUndefined();
@@ -72,6 +72,51 @@ describe('distribution centres', () => {
     expect(twin.s.places).toEqual(sim.s.places);
   });
 
+  test('a crew based at a centre takes over the work nearby', () => {
+    const sim = newGame(1);
+    for (const id of ['p1', 'p2', 'p3']) sim.place(id)!.joined = true;
+    sim.refresh();
+    const c = centre(sim);
+    const g = addGroup(sim).id;
+    for (let i = 0; i < 8; i++) setGroup(sim, [sim.spawnRobot('light', 'p0').id], g);
+    addStanding(sim, 'p0', c.id, g);
+    addStanding(sim, 'p0', 'p1', g);
+    expect(farCrew(sim, c)).toBe('');
+    addStanding(sim, c.id, 'p2', g);
+    addStanding(sim, c.id, 'p3', g);
+    expect(farCrew(sim, c)).toMatch(/its 2 orders/);
+    const q = baseCrew(sim, c);
+    expect(q.home).toBe(c.id);
+    expect(farCrew(sim, c)).toBe('');
+    expect(sim.s.standing.map((o) => o.group === q.id)).toEqual([false, false, true, true]);
+    expect(sim.s.robots.filter((r) => r.group === q.id).length).toBe(4);
+    expect(sim.s.robots.filter((r) => r.group === g).length).toBe(4);
+  });
+
+  test('a shortage behind two centres is ordered from the far end, and no good can crowd out the rest', () => {
+    const sim = newGame(1);
+    for (const id of ['p1', 'p2', 'p3', 'p4']) sim.place(id)!.joined = true;
+    sim.refresh();
+    const a = centre(sim, 'p0', 'p2');
+    const b = centre(sim, 'p2', 'p4');
+    const g = addGroup(sim).id;
+    addStanding(sim, 'p0', a.id, g);
+    addStanding(sim, a.id, b.id, g);
+    addStanding(sim, b.id, 'p4', g);
+    const all = sim.place('p4')!;
+    all.stock = { ...all.stock, cells: 999 };
+    const calm = sim.want(a.id, 'cells', 'p0');
+    all.stock.cells = 0;
+    all.size = 5;
+    sim.s.tick++;
+    expect(sim.want(a.id, 'cells', 'p0')).toBeGreaterThan(calm + 20);
+    // Filled to the brim with one thing, it still takes in the others.
+    a.stock = { metals: capacity(a) };
+    sim.s.tick++;
+    expect(sim.want(a.id, 'metals', 'p0')).toBe(0);
+    expect(sim.want(a.id, 'cells', 'p0')).toBeGreaterThan(5);
+  });
+
   test('modules are paid for in goods, and bottlenecks are named with a fix', () => {
     const sim = newGame(1);
     const c = centre(sim, 'p0', 'p3', { docks: 2, bays: 2, benches: 0, store: 1 });
@@ -88,7 +133,7 @@ describe('distribution centres', () => {
     expect(l.mod).toBe('bays');
     expect(l.text).toMatch(/2 charging bays cannot keep up/);
     expect(l.fix).toMatch(/Add \d more/);
-    c.stock = { textiles: 60 };
+    c.stock = { textiles: STORE_BLOCK };
     expect(fits(c, 10)).toBe(false);
     expect(limits(sim, c).some((q) => q.mod === 'store' && /Storage is full/.test(q.text))).toBe(true);
   });
@@ -100,7 +145,7 @@ describe('distribution centres', () => {
     c.dc!.hold = ['metals'];
     const r = sim.s.robots[0];
     expect(sendHaul(sim, r.id, 'p0', c.id, [{ good: 'metals', qty: 4 }])).toBe('');
-    c.stock = { textiles: 63 };
+    c.stock = { textiles: STORE_BLOCK * 1.05 };
     run(sim, 0.4);
     expect(r.wait).toMatch(/Waiting for room/);
     c.stock = {};

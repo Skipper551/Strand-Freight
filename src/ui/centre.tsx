@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
-import { capacity, centreCost, centreCrew, dropWorks, extend, FIRST, holds, idleWhy, limits, MODS, MOD_IDS, removeCentre, serves, shareOf, STORE_BLOCK, total, worksNeed } from '../sim/centre';
+import { baseCrew, capacity, centreCost, centreCrew, dropWorks, extend, farCrew, FIRST, holds, idleWhy, limits, MODS, MOD_IDS, removeCentre, serves, shareOf, STORE_BLOCK, total, worksNeed } from '../sim/centre';
 import { standingOpen } from '../sim/commands';
 import { GOOD_IDS, GOODS, type GoodId } from '../sim/goods';
 import { DC_DEF } from '../sim/places';
@@ -57,6 +57,7 @@ export function CentrePanel({ p, close }: { p: Place; close: preact.ComponentChi
   const links = serves(sim, p.id);
   const stop = limits(sim, p);
   const idle = idleWhy(sim, p);
+  const far = farCrew(sim, p);
   const here = sim.s.robots.filter((r) => r.at === p.id);
   const more = (k: keyof typeof MODS) => {
     const e = extend(sim, p, k);
@@ -74,6 +75,22 @@ export function CentrePanel({ p, close }: { p: Place; close: preact.ComponentChi
         </p>
       ))}
       {!stop.length && <p class={idle ? 'note warn' : 'note'}>{idle ? `${idle}.` : 'Nothing is holding it up.'}</p>}
+      {far && (
+        <p class="note warn">
+          {far}.{' '}
+          <button
+            class="link"
+            onClick={() => {
+              const q = baseCrew(sim, p);
+              g.say(`${q.name} has ${sim.s.robots.filter((r) => r.group === q.id).length} robots and waits here`, 'good');
+              g.tab = 'routine';
+              g.poke();
+            }}
+          >
+            Base a crew here
+          </button>
+        </p>
+      )}
       <h4>
         Modules <em>in use, last half day</em>
       </h4>

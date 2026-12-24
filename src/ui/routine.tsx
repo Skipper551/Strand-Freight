@@ -165,6 +165,7 @@ function GroupCard({ q }: { q: Group }) {
           <label class="fld">
             Waits at
             <select value={q.home} onChange={(e) => ((q.home = (e.target as HTMLSelectElement).value), poke())}>
+              <option value="">The closest base</option>
               {s.bases().map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}

@@ -4,19 +4,20 @@ import { GOOD_IDS, GOODS, type GoodId, type Stock } from './goods';
 import { defOf } from './places';
 import type { Sim } from './sim';
 import { Ground, inMap, W } from './terrain';
-import type { Mods, Place, Struct } from './types';
+import type { Group, Mods, Place, Struct } from './types';
+import { addGroup, setGroup } from './commands';
 
 export type Mod = keyof Mods;
 export const MODS: Record<Mod, { name: string; many: string; blurb: string; cost: Stock; min: number; max: number }> = {
   docks: { name: 'Loading dock', many: 'loading docks', blurb: 'One more robot loads or unloads at a time.', cost: { metals: 2, ceramics: 1 }, min: 2, max: 16 },
   bays: { name: 'Charging bay', many: 'charging bays', blurb: 'One more robot charges at a time, half as fast again as at a generator.', cost: { cells: 2, metals: 1 }, min: 0, max: 16 },
   benches: { name: 'Repair bench', many: 'repair benches', blurb: 'One more robot is repaired at a time. Uses machine parts.', cost: { parts: 3, metals: 2 }, min: 0, max: 6 },
-  store: { name: 'Storage block', many: 'storage blocks', blurb: 'Room for 60 more crates.', cost: { ceramics: 3, resins: 2 }, min: 1, max: 12 },
+  store: { name: 'Storage block', many: 'storage blocks', blurb: 'Room for 120 more crates.', cost: { ceramics: 4, resins: 3 }, min: 1, max: 15 },
 };
 export const MOD_IDS = Object.keys(MODS) as Mod[];
-export const STORE_BLOCK = 60;
+export const STORE_BLOCK = 120;
 const SHELL: Stock = { ceramics: 8, metals: 8, resins: 4 };
-export const FIRST: Mods = { docks: 4, bays: 4, benches: 1, store: 3 };
+export const FIRST: Mods = { docks: 4, bays: 4, benches: 1, store: 4 };
 
 export function centreCost(m: Partial<Mods>, shell = true): Stock {
   const out: Stock = shell ? { ...SHELL } : {};
@@ -64,6 +65,19 @@ export function openCentre(sim: Sim, s: Struct) {
 export const total = (s: Stock) => GOOD_IDS.reduce((n, g) => n + (s[g] ?? 0), 0);
 export const capacity = (p: Place) => p.dc!.store * STORE_BLOCK;
 
+/** Places joined to this one by a standing order or by track. */
+function partners(sim: Sim, id: string): string[] {
+  let out = sim.linkCache.get(id);
+  if (out) return out;
+  out = [];
+  for (const o of [...sim.s.standing, ...sim.s.rails]) {
+    const q = o.a === id ? o.b : o.b === id ? o.a : '';
+    if (q && !out.includes(q)) out.push(q);
+  }
+  sim.linkCache.set(id, out);
+  return out;
+}
+
 /** Places a centre passes goods to and from, by standing order or by rail, straight or through other centres. */
 export function serves(sim: Sim, id: string, not = ''): Place[] {
   const key = `${id}|${not}`;
@@ -72,56 +86,118 @@ export function serves(sim: Sim, id: string, not = ''): Place[] {
   const seen = new Set([id, not]);
   const list = [id];
   out = [];
-  for (let k = 0; k < list.length; k++) {
-    const links = [
-      ...sim.s.standing.map((o) => [o.a, o.b]),
-      ...sim.s.rails.map((l) => [l.a, l.b]),
-    ];
-    for (const [a, b] of links) {
-      const o = a === list[k] ? b : b === list[k] ? a : '';
-      if (!o || seen.has(o)) continue;
+  for (let k = 0; k < list.length; k++)
+    for (const o of partners(sim, list[k])) {
+      if (seen.has(o)) continue;
       seen.add(o);
       const p = sim.place(o);
       if (p?.dc) list.push(o);
       else if (p?.joined) out.push(p);
     }
-  }
   sim.serveCache.set(key, out);
   return out;
 }
 
-/** What a centre keeps: the player's pick, or whatever the places it serves use up. */
+/** What a centre keeps: the player's pick, or whatever places beyond it need more of than they make. */
 export function holds(sim: Sim, p: Place): GoodId[] {
   if (p.dc!.hold) return p.dc!.hold;
   const key = `h${p.id}`;
   let out = sim.holdCache.get(key);
   if (!out) {
     const all = serves(sim, p.id);
-    out = GOOD_IDS.filter((g) => all.some((q) => defOf(q.key).uses[g]));
+    out = GOOD_IDS.filter((g) => all.some((q) => (defOf(q.key).uses[g] ?? 0) > (defOf(q.key).makes[g] ?? 0)));
     sim.holdCache.set(key, out);
   }
   return out;
 }
 
-/** Crates a day the places beyond a centre use, leaving out the one asking. */
-export const through = (sim: Sim, p: Place, g: GoodId, not: string) =>
-  serves(sim, p.id, not).reduce((n, q) => n + (defOf(q.key).uses[g] ?? 0) * q.size * useMul(q, g), 0);
+/**
+ * How much a place leans on its centres for one good: fully, unless it trades directly with somewhere that makes it.
+ * Without this a centre would fill its shelves for a city that is supplied from next door.
+ */
+function lean(sim: Sim, q: Place, g: GoodId): number {
+  const makes = (id: string) => {
+    const p = sim.place(id);
+    return !!p && !p.dc && p.joined && (defOf(p.key).makes[g] ?? 0) > (defOf(p.key).uses[g] ?? 0);
+  };
+  for (const o of sim.s.standing) if ((o.a === q.id && makes(o.b)) || (o.b === q.id && makes(o.a))) return 0.15;
+  for (const l of sim.s.rails) if ((l.a === q.id && makes(l.b)) || (l.b === q.id && makes(l.a))) return 0.15;
+  return 1;
+}
 
-/** Crates of one good a centre aims to keep. */
+/** Crates a day that places beyond a centre need brought in, leaving out the one asking. */
+export function through(sim: Sim, p: Place, g: GoodId, not: string): number {
+  const key = `${p.id}|${g}|${not}`;
+  let n = sim.flow(key);
+  if (n !== undefined) return n;
+  n = 0;
+  for (const q of serves(sim, p.id, not)) {
+    const d = defOf(q.key);
+    const short = ((d.uses[g] ?? 0) * useMul(q, g) - (d.makes[g] ?? 0)) * q.size;
+    if (short > 0) n += short * lean(sim, q, g);
+  }
+  sim.flowCache.set(key, n);
+  return n;
+}
+
+/** Crates of one good a centre aims to keep: some shelf for everything, and most of it for what moves most. */
 export function shareOf(sim: Sim, p: Place, g: GoodId): number {
   const h = holds(sim, p);
-  return h.includes(g) ? Math.floor(capacity(p) / h.length) : 0;
+  if (!h.includes(g)) return 0;
+  const all = h.reduce((n, k) => n + through(sim, p, k, ''), 0);
+  return Math.floor(capacity(p) * (all ? 0.3 / h.length + (0.7 * through(sim, p, g, '')) / all : 1 / h.length));
 }
+/**
+ * Crates that stops beyond a centre are short of right now. Each centre on the way passes the order on, less what it
+ * already has, so a shortage three stops down the line reaches the place that can fill it.
+ */
+export function pull(sim: Sim, p: Place, g: GoodId, not: string): number {
+  const key = `!${p.id}|${g}|${not}`;
+  let n = sim.flow(key);
+  if (n !== undefined) return n;
+  // Guards against going round a loop of centres for ever.
+  sim.flowCache.set(key, 0);
+  n = 0;
+  for (const id of partners(sim, p.id)) {
+    const q = id === not ? undefined : sim.place(id);
+    if (!q?.joined) continue;
+    const gap = q.dc ? shareOf(sim, q, g) + pull(sim, q, g, p.id) : (defOf(q.key).uses[g] ?? 0) * useMul(q, g) > (defOf(q.key).makes[g] ?? 0) ? sim.target(q, g) * lean(sim, q, g) : 0;
+    n += Math.max(0, gap - (q.stock[g] ?? 0) - sim.due(q.id, g));
+  }
+  sim.flowCache.set(key, n);
+  return n;
+}
+/** No single good may take more of the floor than this, however short of it others are. */
+const MOST = 0.35;
+
 export const worksNeed = (p: Place, g: GoodId) => (p.dc?.works ? Math.max(0, (p.dc.works.need[g] ?? 0) - (p.dc.works.got[g] ?? 0)) : 0);
 
-export function centreWant(sim: Sim, p: Place, g: GoodId): number {
-  const due = sim.due(p.id, g);
-  const work = worksNeed(p, g);
-  let coming = 0;
-  for (const k of GOOD_IDS) coming += sim.due(p.id, k);
-  const room = Math.max(0, capacity(p) - total(p.stock) - coming);
-  return Math.max(0, work - due) + Math.min(room, Math.max(0, shareOf(sim, p, g) - (p.stock[g] ?? 0) - Math.max(0, due - work)));
+/** Crates of a good a centre would like, room or no room: its own shelf, and what others are waiting for. */
+function wish(sim: Sim, p: Place, g: GoodId, from: string): number {
+  const own = shareOf(sim, p, g);
+  if (!own) return 0;
+  const aim = Math.max(own, Math.min(own + pull(sim, p, g, from), capacity(p) * MOST));
+  return Math.max(0, aim - (p.stock[g] ?? 0) - Math.max(0, sim.due(p.id, g) - worksNeed(p, g)));
 }
+/**
+ * Room for one good. Half of every other good's shelf stays reserved for it, so goods going one way can never
+ * fill the floor and leave nowhere for goods going the other.
+ */
+function roomFor(sim: Sim, p: Place, g: GoodId): number {
+  let n = capacity(p);
+  for (const k of GOOD_IDS) {
+    const have = (p.stock[k] ?? 0) + sim.due(p.id, k);
+    n -= k === g ? have : Math.max(have, shareOf(sim, p, k) * 0.5);
+  }
+  // Its own reserved half is always open to it.
+  return Math.max(0, n, shareOf(sim, p, g) * 0.5 - (p.stock[g] ?? 0) - sim.due(p.id, g));
+}
+
+export function centreWant(sim: Sim, p: Place, g: GoodId, from = ''): number {
+  return Math.max(0, worksNeed(p, g) - sim.due(p.id, g)) + Math.min(roomFor(sim, p, g), wish(sim, p, g, from));
+}
+/** Crates that are wanted here or beyond, and that there is no room to take in. */
+export const crowded = (sim: Sim, p: Place) => GOOD_IDS.reduce((n, g) => n + Math.max(0, wish(sim, p, g, '') - roomFor(sim, p, g)), 0);
 
 /** Whether a robot's load fits. A little over is waved through, so rounding never leaves one at the door. */
 export function fits(p: Place, crates: number): boolean {
@@ -187,7 +263,7 @@ export function removeCentre(sim: Sim, id: string): string {
   if (l) return `Take up ${l.name} first. It ends here`;
   sim.s.places = sim.s.places.filter((q) => q !== p);
   sim.s.standing = sim.s.standing.filter((o) => o.a !== id && o.b !== id);
-  for (const g of sim.s.groups) if (g.home === id) g.home = 'p0';
+  for (const g of sim.s.groups) if (g.home === id) g.home = '';
   sim.refresh();
   return '';
 }
@@ -222,10 +298,45 @@ export function limits(sim: Sim, p: Place): Limit[] {
         text: `Storage is full, ${Math.floor(have)} of ${cap} crates, mostly ${GOODS[top].name.toLowerCase()}${at ? `. ${at} waiting for room` : ''}`,
         fix: used ? 'Add a storage block, or take goods out faster' : `Nothing it serves uses ${GOODS[top].name.toLowerCase()}. Haul it out, or add a storage block`,
       });
+    } else if (have > cap * 0.5) {
+      const n = crowded(sim, p);
+      if (n > cap * 0.25) out.push({ mod: 'store', now: 1, text: `Storage is too small for what passes through. Room for ${cap} crates, and ${Math.floor(n)} more are wanted than fit`, fix: `Add ${Math.min(MODS.store.max - p.dc.store, Math.ceil(n / STORE_BLOCK)) || 'no'} more storage blocks, or open a second centre` });
     }
   }
   return out.sort((a, b) => b.now - a.now);
 }
+/** The group that waits at a centre, if there is one. */
+export const crewOf = (sim: Sim, p: Place) => sim.s.groups.find((q) => q.home === p.id) ?? null;
+
+/**
+ * Bases a crew at a centre: a group that waits there and takes over the orders between it and the places close by.
+ * It takes a share of the robots that did that work until now, idle ones first.
+ */
+export function baseCrew(sim: Sim, p: Place): Group {
+  const q = crewOf(sim, p) ?? addGroup(sim, p.name);
+  q.home = p.id;
+  const mine = sim.s.standing.filter((o) => (o.a === p.id || o.b === p.id) && sim.place(o.a === p.id ? o.b : o.a)?.kind === 'settlement');
+  const from = new Set(mine.map((o) => o.group));
+  for (const o of mine) o.group = q.id;
+  from.delete(q.id);
+  for (const id of from) {
+    const g = sim.s.groups.find((x) => x.id === id);
+    if (g) Object.assign(q, { cover: q.cover || g.cover, spare: q.spare || g.spare });
+    const left = sim.s.standing.filter((o) => o.group === id).length;
+    const all = sim.s.robots.filter((r) => r.group === id).sort((a, b) => +!!a.job - +!!b.job || Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+    const n = Math.ceil((all.length * mine.length) / Math.max(1, mine.length + left));
+    setGroup(sim, all.slice(0, Math.min(n, Math.max(1, all.length - 1))).map((r) => r.id), q.id);
+  }
+  sim.links();
+  return q;
+}
+/** Why robots waste time on the way to a centre's work, or an empty string. */
+export function farCrew(sim: Sim, p: Place): string {
+  if (!p.dc || !p.bays || crewOf(sim, p)) return '';
+  const near = sim.s.standing.filter((o) => (o.a === p.id || o.b === p.id) && sim.place(o.a === p.id ? o.b : o.a)?.kind === 'settlement');
+  return near.length ? `No crew is based here, so robots cross the map to work its ${near.length === 1 ? 'order' : `${near.length} orders`}` : '';
+}
+
 /** What keeps a centre from being useful when nothing is queueing. */
 export function idleWhy(sim: Sim, p: Place): string {
   if (!p.dc) return '';

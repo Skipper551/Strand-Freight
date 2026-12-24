@@ -1,5 +1,5 @@
 import { makeNoise, Rng } from './rng';
-import { PLACE_DEFS } from './places';
+import { FIRST_LAYOUT, PLACE_DEFS } from './places';
 
 export const W = 480;
 export const H = 300;
@@ -56,7 +56,8 @@ export function heightAt(t: { h: Float32Array }, x: number, y: number): number {
   return a + (b - a) * v;
 }
 
-export function generateTerrain(seed: number): Terrain {
+/** `layout` 1 is how regions were laid out before settlements were spread into clusters. */
+export function generateTerrain(seed: number, layout = 2): Terrain {
   const rng = new Rng(seed ^ 0x5f3759df);
   const n1 = makeNoise(seed + 11);
   const n2 = makeNoise(seed + 23);
@@ -109,7 +110,7 @@ export function generateTerrain(seed: number): Terrain {
   carvePass(h, pass);
   for (let k = 0; k < 2; k++) blur(h, 0.35);
 
-  const sites = placeSites(seed, h, mc, rng);
+  const sites = placeSites(h, mc, rng, layout);
 
   const { acc, parent } = drain(h, seed);
   const ground = new Uint8Array(N);
@@ -269,7 +270,7 @@ function blur(h: Float32Array, k: number) {
 }
 
 /** Finds a calm, dry spot near each place's target position and levels it. */
-function placeSites(_seed: number, h: Float32Array, mc: { x: number; y: number }, rng: Rng) {
+function placeSites(h: Float32Array, mc: { x: number; y: number }, rng: Rng, layout: number) {
   const out: { x: number; y: number }[] = [];
   const home = { x: rng.range(52, 72), y: rng.range(168, 205) };
   for (const d of PLACE_DEFS) {
@@ -285,10 +286,12 @@ function placeSites(_seed: number, h: Float32Array, mc: { x: number; y: number }
       tx = rng.range(410, 432);
       ty = rng.range(150, 215);
     } else {
-      const a = rng.range(d.angle[0], d.angle[1]);
-      const r = rng.range(d.dist[0], d.dist[1]);
-      tx = home.x + Math.cos(a) * r;
-      ty = home.y + Math.sin(a) * r;
+      const spot = layout < 2 ? FIRST_LAYOUT[d.key] : d;
+      const from = spot.near ? out[PLACE_DEFS.findIndex((q) => q.key === spot.near)] : home;
+      const a = rng.range(spot.angle[0], spot.angle[1]);
+      const r = rng.range(spot.dist[0], spot.dist[1]);
+      tx = from.x + Math.cos(a) * r;
+      ty = from.y + Math.sin(a) * r;
     }
     const search = d.kind === 'city' ? 8 : 9;
     let bx = tx;

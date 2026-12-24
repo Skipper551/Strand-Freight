@@ -47,6 +47,10 @@ export class Sim {
   version = 0;
   trailVersion = 0;
   pathCache = new Map<string, number>();
+  /** crates a day beyond each centre, good for one tick */
+  flowCache = new Map<string, number>();
+  flowAt = -1;
+  linkCache = new Map<string, string[]>();
   serveCache = new Map<string, Place[]>();
   holdCache = new Map<string, GoodId[]>();
   private _graph: Graph | null = null;
@@ -64,7 +68,7 @@ export class Sim {
   weatherVersion = 0;
 
   constructor(public s: State, terrain?: Terrain) {
-    this.terrain = terrain ?? generateTerrain(s.seed);
+    this.terrain = terrain ?? generateTerrain(s.seed, s.layout ?? 1);
     this.rng = new Rng(s.rng);
     s.wild ??= newWild(s.seed, this.terrain, s.places[0], this.min);
     rainGrid(s.wild.fronts, this.min, this.rain);
@@ -246,10 +250,10 @@ export class Sim {
     return Math.max(4, (def.uses[g] ?? 0) * p.size * useMul(p, g) * (this.hubs.has(p.id) ? 3 : 2));
   }
   /** Crates still wanted at a node, counting what is on the way. */
-  want(node: string, g: GoodId): number {
+  want(node: string, g: GoodId, from = ''): number {
     const p = this.place(node);
     if (p) {
-      if (p.dc) return centreWant(this, p, g);
+      if (p.dc) return centreWant(this, p, g, from);
       const def = defOf(p.key);
       if (!def.uses[g]) return 0;
       return Math.max(0, this.target(p, g) - (p.stock[g] ?? 0) - this.due(node, g));
@@ -303,9 +307,19 @@ export class Sim {
   bases() {
     return this.s.places.filter(isBase);
   }
+  /** A flow figure worked out earlier this tick, if there is one. */
+  flow(key: string) {
+    if (this.flowAt !== this.s.tick) {
+      this.flowAt = this.s.tick;
+      this.flowCache.clear();
+    }
+    return this.flowCache.get(key);
+  }
   /** Forgets which places a centre serves. Call after changing standing orders. */
   links() {
     this.serveCache.clear();
+    this.flowCache.clear();
+    this.linkCache.clear();
     this.holdCache.clear();
   }
 
@@ -388,7 +402,7 @@ export function newGame(seed: number): Sim {
     yard: [], auto: null, received: 0, sizeHist: [],
   }));
   const s: State = {
-    v: 1, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],
+    v: 1, layout: 2, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],
     orders: [], groups: [], standing: [], rails: [], trains: [], wild: undefined as unknown as Wild, log: [],
     stats: { delivered: 0, lost: 0, kgkm: 0, late: 0, onTime: 0, falls: 0, days: [] }, milestones: {},
   };

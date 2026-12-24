@@ -140,9 +140,9 @@ export function rankSources(sim: Sim, dst: string, g: GoodId | null, qty: number
 }
 
 /** Share of a node's need for something still uncovered, 0..1. */
-export function shortage(sim: Sim, node: string, g: GoodId): number {
+export function shortage(sim: Sim, node: string, g: GoodId, from = ''): number {
   const p = sim.place(node);
-  if (p) return Math.min(1, sim.want(node, g) / sim.target(p, g));
+  if (p) return Math.min(1, sim.want(node, g, from) / sim.target(p, g));
   const s = sim.struct(node);
   return s?.need[g] ? Math.min(1, sim.want(node, g) / s.need[g]!) : 0;
 }
@@ -156,7 +156,7 @@ export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | 
     .filter((g) => !takes || takes[g])
     .map((g) => {
       const cut = p ? sim.target(p, g) * (1 - level) : 0;
-      return { g, want: Math.floor(sim.want(dst, g) - cut + 0.5), spare: sim.give(src, dst, g), u: shortage(sim, dst, g) };
+      return { g, want: Math.floor(sim.want(dst, g, src) - cut + 0.5), spare: sim.give(src, dst, g), u: shortage(sim, dst, g, src) };
     })
     .filter((c) => c.want >= 1 && c.spare >= 1)
     .sort((a, b) => b.u - a.u);
@@ -281,7 +281,7 @@ function assign(sim: Sim, r: Robot, g: Group): boolean {
     sendHome(sim, r);
     return true;
   }
-  // Nothing to do: wait at the group's base, or go there if somewhere without power.
-  if (r.at !== g.home && (!base || sim.min - r.waitSince > 60)) sendHome(sim, r);
+  // Nothing to do: wait at the group's base if it has one, or at the closest.
+  if (!base || (g.home && r.at !== g.home && sim.min - r.waitSince > 60)) sendHome(sim, r);
   return cands.length > 0;
 }

@@ -331,6 +331,8 @@ export interface Standing {
 export interface State {
   v: number;
   seed: number;
+  /** how the region's places are laid out; missing in saves from before settlements were spread out */
+  layout?: number;
   tick: number;
   rng: number;
   nextId: number;

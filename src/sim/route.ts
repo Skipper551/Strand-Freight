@@ -36,6 +36,7 @@ export class RouteField {
   private g = new Float32Array(N).fill(Infinity);
   private prev = new Int32Array(N).fill(-1);
   private fixed = new Uint8Array(N);
+  private seen = new Uint8Array(N);
   private keys: number[] = [];
   private vals: number[] = [];
 
@@ -45,6 +46,11 @@ export class RouteField {
     this.origin = cellAt(from.x, from.y);
     this.g[this.origin] = 0;
     this.push(0, this.origin);
+  }
+  /** Ground that cannot be crossed even on the level. Looked up once per cell. */
+  private shut(c: number): boolean {
+    if (!this.seen[c]) this.seen[c] = this.cost(c, 0, 1) === Infinity ? 2 : 1;
+    return this.seen[c] === 2;
   }
   private push(k: number, v: number) {
     const { keys, vals } = this;
@@ -108,6 +114,8 @@ export class RouteField {
           const n = c + dy * W + dx;
           if (fixed[n]) continue;
           const d = dx && dy ? Math.SQRT2 : 1;
+          // Never squeeze diagonally past ground it cannot cross: the finished line would clip the corner.
+          if (dx && dy && (this.shut(c + dx) || this.shut(c + dy * W))) continue;
           const k = g[c] + cost(n, (h[n] - h[c]) / d, d);
           if (k < g[n]) {
             g[n] = k;
@@ -184,7 +192,9 @@ function tooHard(sim: Sim, line: Pt[], cost: StepCost, land: { h: Float32Array }
     const c = cellAt(pts[2 * i], pts[2 * i + 1]);
     const up = i < n - 1 ? (h[i + 1] - h[i]) / step : 0;
     const back = i ? (h[i - 1] - h[i]) / step : 0;
-    if (cost(c, up, 1) === Infinity || cost(c, back, 1) === Infinity) bad++;
+    // Ground that cannot be crossed at all matters far more than a step that is a little too steep.
+    if (cost(c, 0, 1) === Infinity) bad += 1000;
+    else if (cost(c, up, 1) === Infinity || cost(c, back, 1) === Infinity) bad++;
   }
   return bad;
 }

@@ -14,6 +14,8 @@ export interface PlaceDef {
   /** distance and bearing from the home city, in cells and radians (y points south) */
   dist: [number, number];
   angle: [number, number];
+  /** measure `dist` and `angle` from this place instead of the home city */
+  near?: string;
   /** trust needed before it joins the chiral network */
   joinAt: number;
 }
@@ -38,28 +40,28 @@ export const PLACE_DEFS: PlaceDef[] = [
     blurb: 'A clay works that never let its fires go out.',
     makes: { ceramics: 74 },
     uses: { provisions: 11, resins: 9, cells: 7, textiles: 3 },
-    needs: ['resins', 'cells'], dist: [46, 56], angle: [0.55, 1.15], joinAt: 18,
+    needs: ['resins', 'cells'], dist: [102, 114], angle: [-0.95, -0.6], joinAt: 18,
   },
   {
     key: 'lathe', name: 'Lathe Hollow', kind: 'settlement',
     blurb: 'Machinists in a drained quarry. They can fix or fake almost any part.',
     makes: { parts: 56, electronics: 10 },
     uses: { metals: 30, provisions: 12, cells: 7, medicine: 3 },
-    needs: ['metals', 'cells'], dist: [74, 86], angle: [-0.75, -0.2], joinAt: 22,
+    needs: ['metals', 'cells'], near: 'kiln', dist: [32, 42], angle: [-0.4, 0.7], joinAt: 22,
   },
   {
     key: 'saltmarsh', name: 'Saltmarsh Infirmary', kind: 'settlement',
     blurb: 'A field hospital that grows its own cultures in the brine.',
     makes: { medicine: 46 },
     uses: { provisions: 13, textiles: 10, crystals: 5, ceramics: 6, cells: 6 },
-    needs: ['provisions', 'textiles'], dist: [138, 158], angle: [0.12, 0.42], joinAt: 24,
+    needs: ['provisions', 'textiles'], dist: [168, 186], angle: [0.12, 0.36], joinAt: 24,
   },
   {
     key: 'shardfall', name: 'Shardfall Station', kind: 'settlement',
     blurb: 'Prospectors working a crystal field the timefall keeps feeding.',
     makes: { crystals: 34 },
     uses: { provisions: 14, medicine: 7, cells: 10, parts: 5, textiles: 4 },
-    needs: ['cells', 'provisions'], dist: [205, 235], angle: [-0.22, 0.06], joinAt: 28,
+    needs: ['cells', 'provisions'], near: 'saltmarsh', dist: [34, 44], angle: [-1.1, 0.2], joinAt: 28,
   },
   {
     key: 'selwyn', name: 'Selwyn Knot City', kind: 'city',
@@ -76,6 +78,15 @@ export const PLACE_DEFS: PlaceDef[] = [
     needs: ['provisions', 'parts'], dist: [0, 0], angle: [0, 0], joinAt: 50,
   },
 ];
+
+/** Where settlements stood in regions made before they were spread out. Older saves still load on their own map. */
+export const FIRST_LAYOUT: Record<string, { dist: [number, number]; angle: [number, number]; near?: string }> = {
+  tallow: { dist: [27, 32], angle: [-1.1, 0.2] },
+  kiln: { dist: [46, 56], angle: [0.55, 1.15] },
+  lathe: { dist: [74, 86], angle: [-0.75, -0.2] },
+  saltmarsh: { dist: [138, 158], angle: [0.12, 0.42] },
+  shardfall: { dist: [205, 235], angle: [-0.22, 0.06] },
+};
 
 /** Distribution centres make and use nothing themselves. They are not part of the generated map. */
 export const DC_DEF: PlaceDef = {

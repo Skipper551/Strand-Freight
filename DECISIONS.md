@@ -59,3 +59,17 @@ Newest last. Each entry is a call made without asking, and why.
 34. **Finished routes are checked at their real slope.** Rounding off a route could leave a few steps just too steep, so
     a lane looked open and no robot could use it. The smoothing now backs off where that happens, and any site that
     robots cannot reach is reported with the reason.
+35. **Settlements stand in distant clusters.** The user pointed out that centres are pointless when every settlement is
+    close to a city. Only the first settlement is near Harrow now. The others form two pairs 9 to 17 km out, which is
+    where a centre pays. In 20-day bot games on two regions, robots with centres walked under a third of the distance for
+    the same supply levels. Saves from before this keep their old map.
+36. **Shortages are passed up through centres.** A centre asks for what the places behind it lack, so it fills with what
+    is needed. Half of each good's shelf is reserved, so bulk goods cannot crowd out the rest and two centres cannot
+    fill each other up.
+37. **A train is assembled in the closest city its track can reach.** Before, only a line that started at a city could
+    get one, so track between two centres was useless.
+38. **Groups wait at the closest base unless told otherwise,** and a centre far from help offers to base a crew there.
+39. **Trails are saved exactly.** They were rounded before, so a loaded game slowly drifted from the one that was saved.
+40. **Routes never cut a corner past ground they cannot cross.** The test for wheeled routes caught one on the new map.
+41. **The interface is being rebuilt,** asked for by the user. A fresh reviewer judged it in a browser and proposed a
+    new one, kept in docs/interface.md. The map stays the main thing, panels open on request, and problems get buttons.
