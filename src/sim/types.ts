@@ -64,6 +64,10 @@ export interface Struct {
   born: number;
   /** why the crew has stopped */
   halted?: string;
+  /** worn, and waiting for repair materials in `need` */
+  fix?: boolean;
+  /** what it took to build, kept while `need` holds a repair */
+  full?: Stock;
   /** track depot: its line, and which end */
   rail?: string;
   side?: 0 | 1;
@@ -109,6 +113,63 @@ export interface Train {
   y: number;
   px?: number;
   py?: number;
+}
+
+/** A band of timefall crossing the map in a straight line. Speeds are in cells an hour. */
+export interface Front {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  wide: number;
+  deep: number;
+  power: number;
+  t0: number;
+  t1: number;
+}
+export interface BtArea {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+  /** heading and speed of its own drift */
+  a: number;
+  v: number;
+}
+export interface Camp {
+  id: string;
+  x: number;
+  y: number;
+  /** 0.5 to 2.4 */
+  str: number;
+  since: number;
+  /** crates stolen since this morning */
+  loot: number;
+  taken: number;
+  /** leaves passers-by alone until then */
+  quiet: number;
+  last: number;
+  next?: { x: number; y: number; at: number };
+}
+export interface WorldEvent {
+  id: string;
+  kind: 'outbreak' | 'boom' | 'fire' | 'harvest' | 'washout';
+  node: string;
+  good?: GoodId;
+  at: number;
+  until: number;
+  on: boolean;
+}
+export interface Wild {
+  fronts: Front[];
+  nextFront: number;
+  bts: BtArea[];
+  camps: Camp[];
+  events: WorldEvent[];
+  nextEvent: number;
+  /** recent cargo traffic by 800 m block */
+  heat: number[];
 }
 
 export interface Lane {
@@ -262,6 +323,7 @@ export interface State {
   standing: Standing[];
   rails: RailLine[];
   trains: Train[];
+  wild: Wild;
   log: LogEntry[];
   stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[] };
   milestones: Record<string, number>;

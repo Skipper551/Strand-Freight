@@ -22,3 +22,29 @@ Newest last. Each entry is a call made without asking, and why.
     now a lit relief of basalt, moss and ash under drifting mist with thin pale contours, and the interface uses
     hairlines and light, widely spaced capitals. Gold is kept for the network and its cargo. All of it is drawn by the
     game's own shader and styles. No logo, layout, text or image is copied, as the brief requires.
+
+17. **Roads and long lines are split into parts.** A road is marked along a lane as sites of about 2.4 km, supplied in
+    order, and each part opens when its goods arrive. The player sees one card per road.
+18. **Track is laid outward from a depot at each end.** Crews can only be supplied where robots can go, and nothing
+    should need the line it builds. Depots stand at two connected bases and share the materials.
+19. **Track keeps to a 5% grade by engineering, not by refusing.** The line is routed over smoothed land, then cut or
+    filled until no stretch is steeper. Digging costs extra ceramics and resins. Ground too steep for that is refused.
+20. **Trains draw power from generators beside the track.** Without it they crawl at a fifth of the speed. This gives
+    generators a second job and makes the dark stretches a problem to solve.
+
+21. **The timefall forecast is exact.** Fronts are created 20 hours ahead and move in straight lines, so what the strip
+    shows is what falls. The player plans around rain; they never gamble on it.
+22. **Rain ages what is out in it.** Uncovered cargo loses quality, covers save most of it, and robots with goods that
+    spoil wait at a shelter if one is on the way. Trains are closed, so they keep cargo dry. That gives rail a second use.
+23. **Wear is paid for in goods too.** Below 70% a road, bridge, generator or stretch of track asks for a small repair
+    delivery. Below 10% it stops working until that arrives. Requests go out four times a day.
+24. **MULEs take crates, not robots.** Camps settle by day 4 at the earliest, where loaded traffic is rich. They warn
+    before moving, go quiet after a theft, and never touch an empty robot. New lanes and careful groups go around them.
+25. **BT areas only stop building crews,** as the brief says. Robots walk through.
+26. **Goods only move from where they last longer to where they run out sooner.** Without this rule two hubs passed the
+    same crates back and forth for ever.
+27. **Track crews supply their own trackside.** Sites within reach of laid track are stocked by rail from either base.
+28. **Well supplied places warm up by themselves.** A place that had everything it asked for could stop just short of
+    joining, with nothing left to deliver.
+29. **Test time limits are generous on purpose.** The default 5 seconds failed the stage 3 deploy by 77 ms on GitHub's
+    runner, with no assertion failing. The limits are now 60 seconds, and 240 for the two long games. No check changed.

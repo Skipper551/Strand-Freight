@@ -25,6 +25,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   }
   if (g.tool === 'road') return { text: g.roadStart ? 'Click where the road should end' : g.roadPick ? 'Click where the road should start, or pave the whole lane from the panel' : 'Point at a lane to pave' };
   if (g.tool === 'bridge') return { text: g.bridgePick ? 'Click to mark this crossing' : 'Point at a river' };
+  if (g.tool === 'shelter') return { text: 'Click a spot on a lane. Robots with goods that spoil will wait there while it rains' };
   if (g.tool === 'generator') return { text: 'Click a spot on or beside a lane. Robots inside the circle can recharge' };
   if (first) {
     if (g.draft) {

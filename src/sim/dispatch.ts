@@ -1,11 +1,13 @@
-import { CAUTION, findPath, toCharger, type PathResult } from './graph';
+import { CAUTION, findPath, RESERVE, toCharger, type PathResult } from './graph';
 import { GOOD_IDS, GOODS, kgOf, type GoodId } from './goods';
+import { defOf } from './places';
 import { giveJob, isFree, sendHome, startRescue } from './robots';
 import { batteryCap, payload, type Kit } from './robotTypes';
 import { whyNoRoute } from './explain';
 import type { Sim } from './sim';
 import type { Group, Item, Robot } from './types';
 
+export const cautionName = (sim: Sim, r: { group?: string | null }) => (r.group ? sim.s.groups.find((q) => q.id === r.group)?.caution : null) ?? 'balanced';
 export function cautionOf(sim: Sim, r: { group?: string | null }) {
   const g = r.group ? sim.s.groups.find((q) => q.id === r.group) : null;
   return CAUTION[g?.caution ?? 'balanced'];
@@ -59,7 +61,7 @@ export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: It
     res.time += res.toSrc.t;
   }
   res.time += loadMin(kg);
-  const home = toCharger(sim, r, dst) * 1.08;
+  const home = toCharger(sim, r, dst) * RESERVE;
   res.home = home;
   const ch = sim.node(src)?.charge ?? 0;
   void ch;
@@ -98,7 +100,7 @@ export function tripTime(sim: Sim, kit: Kit, from: string, to: string, load: num
   const k = `${kit.type}${+kit.spare}${from}>${to}${load > 0.5 ? 1 : 0}`;
   let t = sim.pathCache.get(k);
   if (t === undefined) {
-    const res = Math.min(toCharger(sim, kit, to) * 1.08, 1e5);
+    const res = Math.min(toCharger(sim, kit, to) * RESERVE, 1e5);
     const p = findPath(sim, kit, { at: from }, to, batteryCap(kit), load > 0.5 ? 0.9 : 0, { reserve: res });
     t = p ? p.t : Infinity;
     sim.pathCache.set(k, t);
@@ -138,11 +140,13 @@ export function shortage(sim: Sim, node: string, g: GoodId): number {
 /** Fills a robot with what the destination misses most and the source can spare. */
 export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | null, level = 1): { items: Item[]; urgency: number } {
   const cap = payload(r);
+  const p = sim.place(dst);
+  const takes = p ? defOf(p.key).uses : (sim.struct(dst)?.need ?? {});
   const list = (only ? [only] : GOOD_IDS)
+    .filter((g) => takes[g])
     .map((g) => {
-      const p = sim.place(dst);
       const cut = p ? sim.target(p, g) * (1 - level) : 0;
-      return { g, want: Math.floor(sim.want(dst, g) - cut + 0.5), spare: sim.spare(src, g), u: shortage(sim, dst, g) };
+      return { g, want: Math.floor(sim.want(dst, g) - cut + 0.5), spare: sim.give(src, dst, g), u: shortage(sim, dst, g) };
     })
     .filter((c) => c.want >= 1 && c.spare >= 1)
     .sort((a, b) => b.u - a.u);
@@ -163,7 +167,7 @@ export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | 
 function openSites(sim: Sim) {
   const seen = new Map<string, number>();
   return sim.s.structs.filter((st) => {
-    if (st.state !== 'supply') return false;
+    if (st.state !== 'supply') return !!st.fix;
     if (!st.project) return true;
     const n = seen.get(st.project) ?? 0;
     seen.set(st.project, n + 1);
@@ -181,19 +185,24 @@ export function autoDispatch(sim: Sim) {
   if (!free.length) return;
   // Take turns when there are many. Derived from the clock so replays match.
   const cursor = Math.floor(sim.min / 5) * 12;
+  const idle = new Set<string>();
   for (let k = 0; k < Math.min(free.length, 12); k++) {
     const r = free[(cursor + k) % free.length];
-    assign(sim, r, s.groups.find((g) => g.id === r.group)!);
+    // Robots of one kind standing together have the same choices, so one empty search speaks for all of them.
+    const like = `${r.type}${r.at}${r.group}${+r.spare}${+r.cover}`;
+    if (idle.has(like)) continue;
+    if (!assign(sim, r, s.groups.find((g) => g.id === r.group)!)) idle.add(like);
   }
 }
 
-function assign(sim: Sim, r: Robot, g: Group) {
+/** Gives a free robot the most worthwhile thing to do. False when there was nothing at all. */
+function assign(sim: Sim, r: Robot, g: Group): boolean {
   const s = sim.s;
-  if (!g) return;
+  if (!g) return false;
   const base = sim.place(r.at!)?.kind === 'city' && sim.place(r.at!)!.joined;
   if (r.cond < 45) {
     if (!base) sendHome(sim, r);
-    return;
+    return true;
   }
   if (base && (r.spare !== g.spare || r.cover !== g.cover)) {
     r.spare = g.spare;
@@ -211,15 +220,15 @@ function assign(sim: Sim, r: Robot, g: Group) {
         near = t;
       }
     }
-    if (near && startRescue(sim, r, near)) return;
+    if (near && startRescue(sim, r, near)) return true;
   }
   interface Cand { src: string; dst: string; items: Item[]; so?: string; score: number }
   const cands: Cand[] = [];
   const consider = (src: string, dst: string, only: GoodId | null, weight: number, level: number, so?: string) => {
-    const lead = tripTime(sim, r, r.at!, src, 0);
-    if (lead === Infinity) return 'unreachable';
     const p = pack(sim, r, src, dst, only, level);
     if (!p.items.length) return 'nothing';
+    const lead = tripTime(sim, r, r.at!, src, 0);
+    if (lead === Infinity) return 'unreachable';
     const load = kgOf(p.items) / payload(r);
     const small = load < 0.35 && p.urgency < 0.75 && !sim.struct(dst);
     if (small) return 'small';
@@ -245,17 +254,18 @@ function assign(sim: Sim, r: Robot, g: Group) {
   }
   if (g.build)
     for (const st of openSites(sim)) {
-      for (const p of s.places) if (p.joined) consider(p.id, st.id, null, 1.6, 1);
+      for (const p of s.places) if (p.joined) consider(p.id, st.id, null, st.fix ? 1.2 : 1.6, 1);
     }
   cands.sort((p, q) => q.score - p.score);
   for (const c of cands.slice(0, 4)) {
     // The scores assume a full battery. Check the whole trip with the charge it really has.
-    if (planTrip(sim, r, c.src, c.dst, c.items).ok && haul(sim, r, c.src, c.dst, c.items, 1e12, c.so)) return;
+    if (planTrip(sim, r, c.src, c.dst, c.items).ok && haul(sim, r, c.src, c.dst, c.items, 1e12, c.so)) return true;
   }
   if (cands.length && !base) {
     sendHome(sim, r);
-    return;
+    return true;
   }
   // Nothing to do: wait at the group's base, or go there if somewhere without power.
   if (r.at !== g.home && (!base || sim.min - r.waitSince > 60)) sendHome(sim, r);
+  return cands.length > 0;
 }

@@ -174,9 +174,9 @@ function GroupCard({ q }: { q: Group }) {
           <label class="fld">
             Routes
             <select value={q.caution} onChange={(e) => ((q.caution = (e.target as HTMLSelectElement).value as Group['caution']), poke())}>
-              <option value="fast">Fastest, takes risks</option>
+              <option value="fast">Fastest, ignores rain and MULEs</option>
               <option value="balanced">Balanced</option>
-              <option value="safe">Safest, goes around</option>
+              <option value="safe">Safest, avoids MULEs, waits out rain</option>
             </select>
           </label>
           <label class="tick">

@@ -5,9 +5,10 @@ import { stepCost } from './move';
 import { batteryCap, payload, ROBOTS } from './robotTypes';
 import { TICKS_PER_MIN } from './const';
 import type { Sim } from './sim';
-import { Ground } from './terrain';
+import { cellAt, Ground } from './terrain';
 import type { Job, Leg, Robot } from './types';
-import { cautionOf } from './dispatch';
+import { cautionName, cautionOf } from './dispatch';
+import { ambush, heatAt, soak, wantsShelter } from './wild';
 import { whyNoRoute } from './explain';
 
 const DT = 1 / TICKS_PER_MIN;
@@ -17,7 +18,7 @@ export const loadOf = (r: Robot) => Math.min(1.2, kgOf(r.cargo) / payload(r));
 export const isFree = (r: Robot) => !!r.at && !r.job && (r.state === 'idle' || r.state === 'charge');
 
 /** Looks for a route and sets off. Returns false when there is none. */
-export function setCourse(sim: Sim, r: Robot, goal: string, load: number, reserve = 0): boolean {
+export function setCourse(sim: Sim, r: Robot, goal: string, load: number, reserve = 0, strict = false): boolean {
   if (r.at === goal) {
     r.legs = [];
     return true;
@@ -34,7 +35,7 @@ export function setCourse(sim: Sim, r: Robot, goal: string, load: number, reserv
   }
   const opts = { caution: cautionOf(sim, r), reserve };
   let p = findPath(sim, r, start!, goal, r.battery, load, opts);
-  if (!p && reserve) p = findPath(sim, r, start!, goal, r.battery, load, { ...opts, reserve: 0 });
+  if (!p && reserve && !strict) p = findPath(sim, r, start!, goal, r.battery, load, { ...opts, reserve: 0 });
   if (!p) return false;
   follow(sim, r, p);
   return true;
@@ -64,6 +65,7 @@ function depart(sim: Sim, r: Robot) {
   r.wait = '';
   r.s = r.legs[0].a;
   sense(sim, r);
+  if (r.state === 'move') chargeCheck(sim, r);
 }
 
 /** Moves a robot from a removed lane to a live one beside it. */
@@ -116,6 +118,16 @@ function sense(sim: Sim, r: Robot) {
   }
   r.cond = Math.max(0, r.cond - (paved ? 0.004 : 0.011) * (deep ? 4 : 1) * (1 + 0.4 * load));
   r.odo += lane.step;
+  if (r.cargo.length) {
+    sim.s.wild.heat[heatAt(r.x, r.y)] += lane.step * 0.1;
+    if (ambush(sim, r, cell, lane.step)) {
+      r.state = 'down';
+      r.timer = sim.rng.range(6, 12);
+      if (!r.cargo.length) r.job = null;
+      sim.recount();
+      return;
+    }
+  }
   if (sim.rng.chance(fall * lane.step)) tumble(sim, r, deep);
   else if (r.cond < 25 && sim.rng.chance(0.0025 * (1 - r.cond / 25))) strand(sim, r, 'Broke down from wear');
 }
@@ -130,7 +142,7 @@ function tumble(sim: Sim, r: Robot, deep: boolean) {
     const frag = r.cargo.reduce((s, i) => s + GOODS[i.good].fragile * i.qty, 0) / r.cargo.reduce((s, i) => s + i.qty, 0);
     const hurt = sim.rng.range(0.05, 0.3) * (0.25 + 0.75 * frag) * (deep ? 1.4 : 1);
     r.quality = Math.max(0, r.quality - hurt);
-    if (hurt > 0.08)
+    if (hurt > 0.14)
       sim.log('warn', `${r.name} fell ${deep ? 'in deep water' : 'on rough ground'}. Cargo at ${Math.round(r.quality * 100)}%`, { ref: r.id });
   }
 }
@@ -163,6 +175,12 @@ export function stepRobot(sim: Sim, r: Robot) {
       const done = dir > 0 ? r.s >= leg.b : r.s <= leg.b;
       if (done) r.s = leg.b;
       locate(sim, r);
+      if (r.battery < batteryCap(r) * 0.04 && sim.power[cellAt(r.x, r.y)] && chargerOf(sim, r)) {
+        r.state = 'charge';
+        r.target = batteryCap(r) * 0.95;
+        r.waitSince = sim.min;
+        return;
+      }
       if (r.battery <= 0) {
         r.battery = 0;
         strand(sim, r, 'Battery is empty');
@@ -173,6 +191,8 @@ export function stepRobot(sim: Sim, r: Robot) {
         if (!r.legs.length) return arrive(sim, r);
         r.s = r.legs[0].a;
         sense(sim, r);
+        // A planned stop can fall right where two lanes meet.
+        if (r.state === 'move') chargeCheck(sim, r);
       } else if (Math.round(r.s) !== before) {
         sense(sim, r);
         if (r.state === 'move') chargeCheck(sim, r);
@@ -214,9 +234,18 @@ function chargeCheck(sim: Sim, r: Robot) {
   for (const a of stops) {
     if (Math.abs(a.i - i) > 0.6) continue;
     const v = sim.graph().verts.get(a.v)!;
+    const roof = r.cargo.length || !r.job ? sim.struct(a.v) : null;
+    if (roof?.kind === 'shelter' && roof.state === 'done' && roof.cond > 10 && wantsShelter(sim, r, r.x, r.y, cautionName(sim, r))) {
+      r.state = 'shelter';
+      r.wait = '';
+      r.waitSince = sim.min;
+      return;
+    }
     if (v.charge <= 0) continue;
-    const planned = r.stops[0] === a.v;
-    if (planned) r.stops.shift();
+    // Topping up early somewhere else can leave earlier stops behind, so look through all of them.
+    const k = r.stops.indexOf(a.v);
+    const planned = k >= 0;
+    if (planned) r.stops.splice(0, k + 1);
     if (planned || r.battery < cap * 0.3) {
       if (r.battery > cap * 0.9) continue;
       r.state = 'charge';
@@ -241,7 +270,7 @@ export function chargerOf(sim: Sim, r: Robot): { id: string; slots: number; rate
     if (d < 6) return { id: p.id, slots: p.bays, rate: 3.4 };
   }
   for (const g of sim.s.structs) {
-    if (g.kind !== 'generator' || g.state !== 'done') continue;
+    if (g.kind !== 'generator' || g.state !== 'done' || g.cond <= 10) continue;
     const d = Math.hypot(g.x - r.x, g.y - r.y);
     if (d < bd) {
       bd = d;
@@ -260,6 +289,16 @@ export function minuteRobots(sim: Sim) {
   const inc = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
   const queue: Robot[] = [];
   for (const r of sim.s.robots) {
+    soak(sim, r);
+    if (r.state === 'shelter') {
+      if (now - r.waitSince > 360 || !wantsShelter(sim, r, r.x, r.y, cautionName(sim, r))) {
+        r.state = 'move';
+        r.waitSince = now;
+        if (r.legs.length) sense(sim, r);
+        else if (!resume(sim, r) && !r.legs.length) sendHome(sim, r);
+      }
+      continue;
+    }
     if (r.state === 'stranded') {
       if (now - r.waitSince > 2160) liftHome(sim, r);
       continue;
@@ -336,6 +375,12 @@ function idle(sim: Sim, r: Robot, now: number) {
     } else strand(sim, r, 'No lane leads here any more');
     return;
   }
+  if (r.job && r.battery < batteryCap(r) * 0.9 && sim.bases().some((b) => b.id === r.at)) {
+    r.state = 'charge';
+    r.target = batteryCap(r);
+    r.waitSince = now;
+    return;
+  }
   if (r.job) {
     // It has work but had no way through. Try again every few minutes.
     if (now - r.waitSince >= 8) {
@@ -367,9 +412,19 @@ export function resume(sim: Sim, r: Robot): boolean {
     return false;
   }
   if (j.kind === 'rescue') return true;
-  const reserve = j.phase === 'toDst' && j.kind === 'haul' ? toCharger(sim, r, goal) * 1.08 : 0;
-  const ok = setCourse(sim, r, goal, j.phase === 'toSrc' ? 0 : loadOf(r), reserve === Infinity ? 0 : reserve);
+  const reserve = j.phase === 'toDst' && j.kind === 'haul' ? toCharger(sim, r, goal) * 1.12 : 0;
+  const load = j.phase === 'toSrc' ? 0 : loadOf(r);
+  // Arriving with too little left to reach a charger means stranding there, so top up at a base first.
+  const base = nearestBase(sim, r).id;
+  const low = r.battery < batteryCap(r) * 0.9 && r.at !== base;
+  if (reserve && reserve < Infinity && low) {
+    if (setCourse(sim, r, goal, load, reserve, true)) return true;
+    if (setCourse(sim, r, base, load, 0)) return true;
+  }
+  const ok = setCourse(sim, r, goal, load, reserve === Infinity ? 0 : reserve);
   if (!ok) {
+    // Short of charge for the whole trip: go by a base first and pick the job up again from there.
+    if (low && setCourse(sim, r, base, loadOf(r), 0)) return true;
     if (r.at && !sim.chargeAt(r.at) && findPath(sim, r, { at: r.at }, goal, 1e6, loadOf(r), { ignoreBattery: true })) {
       strand(sim, r, `Battery too low to leave ${sim.nameOf(r.at)}`);
     } else if (r.at) {
@@ -564,7 +619,9 @@ function finishTimer(sim: Sim, r: Robot) {
   r.timer = 0;
   if (r.state === 'down') {
     r.state = 'move';
-    sense(sim, r);
+    // Robbed of everything, so there is nothing left to deliver.
+    if (!r.job) sendHome(sim, r);
+    if ((r.state as string) === 'move') sense(sim, r);
     return;
   }
   const j = r.job;

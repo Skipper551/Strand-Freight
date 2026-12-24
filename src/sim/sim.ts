@@ -1,12 +1,15 @@
 import { DAY, TICKS_PER_MIN } from './const';
-import { BASE_RATE, buildGraph, GEN_RADIUS, SITE_REACH, type Graph } from './graph';
+import { BASE_RATE, buildGraph, GEN_RADIUS, GEN_RATE, SHELTER_RADIUS, SITE_REACH, type Graph } from './graph';
 import { GOODS, type GoodId, type Stock } from './goods';
 import { laneGeo, type LaneGeo } from './lanes';
-import { PLACE_DEFS } from './places';
+import { defOf, PLACE_DEFS } from './places';
 import { Rng } from './rng';
 import { generateTerrain, H, N, W, type Terrain } from './terrain';
-import type { Lane, LogEntry, Place, RailLine, Robot, RobotType, State, Struct } from './types';
-import { economyTick, initialStock } from './economy';
+import type { Lane, LogEntry, Place, RailLine, Robot, RobotType, State, Struct, Wild } from './types';
+import { economyTick, initialStock, useMul } from './economy';
+import { eventsTick } from './events';
+import { upkeepHour } from './upkeep';
+import { GRID, GH, GW, muleField, newWild, rainGrid, wildTick } from './wild';
 import { minuteRobots, stepRobot } from './robots';
 import { autoDispatch } from './dispatch';
 import { buildTick } from './build';
@@ -50,10 +53,19 @@ export class Sim {
   private _feed = new Map<string, Uint8Array>();
   /** stations with a working line, which keep deeper stocks */
   hubs = new Set<string>();
+  /** timefall now, by 400 m block */
+  rain = new Float32Array(GW * GH);
+  /** cells under a shelter's roof */
+  dry = new Uint8Array(N);
+  mule = new Float32Array(N);
+  weatherVersion = 0;
 
   constructor(public s: State, terrain?: Terrain) {
     this.terrain = terrain ?? generateTerrain(s.seed);
     this.rng = new Rng(s.rng);
+    s.wild ??= newWild(s.seed, this.terrain, s.places[0], this.min);
+    rainGrid(s.wild.fronts, this.min, this.rain);
+    muleField(this, this.mule);
     this.refresh();
     this.recount();
   }
@@ -108,15 +120,18 @@ export class Sim {
     this.road.fill(0);
     this.bridge.fill(0);
     this.power.fill(0);
-    const cover = (x: number, y: number, r: number) => {
+    this.dry.fill(0);
+    const cover = (x: number, y: number, r: number, m = this.power) => {
       for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(H - 1, y + r); yy++)
         for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(W - 1, x + r); xx++)
-          if (Math.hypot(xx + 0.5 - x, yy + 0.5 - y) <= r) this.power[yy * W + xx] = 1;
+          if (Math.hypot(xx + 0.5 - x, yy + 0.5 - y) <= r) m[yy * W + xx] = 1;
     };
     for (const p of this.s.places) if (p.kind === 'city' && p.joined) cover(p.x, p.y, 6);
     for (const st of this.s.structs) {
       if (st.state !== 'done') continue;
+      if (st.cond <= 10) continue;
       if (st.kind === 'generator') cover(st.x, st.y, GEN_RADIUS);
+      if (st.kind === 'shelter') cover(st.x, st.y, SHELTER_RADIUS, this.dry);
       if (st.kind === 'road' || st.kind === 'bridge')
         for (const c of st.cells!) {
           const q = 0.4 + 0.6 * Math.min(1, st.cond / 70);
@@ -137,7 +152,7 @@ export class Sim {
       charge: p.kind === 'city' && p.joined ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
     }));
     for (const s of this.s.structs)
-      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: s.kind === 'rail' ? 7 : SITE_REACH, charge: 0, docks: s.kind === 'rail' ? 4 : 2, kind: 'site' });
+      if (s.state === 'supply' || s.fix) out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: s.kind === 'rail' ? 7 : SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' && s.cond > 10 ? GEN_RATE : 0, docks: s.kind === 'rail' ? 4 : 2, kind: 'site' });
     return (this._nodes = out);
   }
   node(id: string) {
@@ -161,12 +176,19 @@ export class Sim {
   }
 
   /** Rain intensity 0..1 over a cell. Filled in by the weather system. */
-  rainAt(_cell: number): number {
-    return 0;
+  rainAt(cell: number): number {
+    return this.dry[cell] ? 0 : this.rain[Math.floor(cell / W / GRID) * GW + Math.floor((cell % W) / GRID)];
   }
   /** Chance per cell of a MULE ambush. */
-  muleAt(_cell: number): number {
-    return 0;
+  muleAt(cell: number): number {
+    return this.mule[cell];
+  }
+  /** Camps have moved or changed, so routes past them are worth another look. */
+  hazardsMoved() {
+    muleField(this, this.mule);
+    this._graph = null;
+    this.pathCache.clear();
+    this.version++;
   }
 
   log(kind: LogEntry['kind'], text: string, at?: { ref?: string; x?: number; y?: number }) {
@@ -212,28 +234,46 @@ export class Sim {
 
   /** Crates a place aims to keep of something it uses. */
   target(p: Place, g: GoodId) {
-    const def = PLACE_DEFS.find((d) => d.key === p.key)!;
-    return Math.max(4, (def.uses[g] ?? 0) * p.size * (this.hubs.has(p.id) ? 3 : 2));
+    const def = defOf(p.key);
+    return Math.max(4, (def.uses[g] ?? 0) * p.size * useMul(p, g) * (this.hubs.has(p.id) ? 3 : 2));
   }
   /** Crates still wanted at a node, counting what is on the way. */
   want(node: string, g: GoodId): number {
     const p = this.place(node);
     if (p) {
-      const def = PLACE_DEFS.find((d) => d.key === p.key)!;
+      const def = defOf(p.key);
       if (!def.uses[g]) return 0;
       return Math.max(0, this.target(p, g) - (p.stock[g] ?? 0) - this.due(node, g));
     }
     const s = this.struct(node);
-    if (s && s.state === 'supply') return Math.max(0, (s.need[g] ?? 0) - (s.got[g] ?? 0) - this.due(node, g));
+    if (s && (s.state === 'supply' || s.fix)) return Math.max(0, (s.need[g] ?? 0) - (s.got[g] ?? 0) - this.due(node, g));
     return 0;
   }
   /** Crates a place can give away right now. */
   spare(node: string, g: GoodId): number {
     const p = this.place(node);
     if (!p || !p.joined) return 0;
-    const def = PLACE_DEFS.find((d) => d.key === p.key)!;
+    const def = defOf(p.key);
     const keep = (def.uses[g] ?? 0) * p.size * 0.5;
     return Math.max(0, Math.floor((p.stock[g] ?? 0) - keep - this.held(node, g)));
+  }
+
+  /**
+   * Crates one place would pass on to another in regular traffic. Goods only move from where they last longer
+   * to where they run out sooner, so two places never send the same crates back and forth.
+   */
+  give(from: string, to: string, g: GoodId): number {
+    const spare = this.spare(from, g);
+    const a = this.place(from);
+    const b = this.place(to);
+    if (!spare || !a || !b) return spare;
+    const use = (p: Place) => (defOf(p.key).uses[g] ?? 0) * p.size * useMul(p, g);
+    const net = (defOf(a.key).makes[g] ?? 0) * a.size - use(a);
+    const ua = use(a);
+    const ub = use(b);
+    if (net > 0 || !ua || !ub || !b.joined) return spare;
+    const even = ((a.stock[g] ?? 0) - this.held(from, g)) * ub - ((b.stock[g] ?? 0) + this.due(to, g)) * ua;
+    return Math.max(0, Math.min(spare, Math.floor(even / (ua + ub))));
   }
 
   fleetCap() {
@@ -269,10 +309,14 @@ export class Sim {
       minuteRobots(this);
       if (s.trains.length) minuteTrains(this);
       if (m % 5 === 0) {
+        rainGrid(s.wild.fronts, m, this.rain);
+        this.weatherVersion++;
         this.recount();
         autoDispatch(this);
       }
       if (m % 10 === 0) {
+        wildTick(this, 10);
+        eventsTick(this);
         buildTick(this, 10);
         economyTick(this, 10);
       }
@@ -281,6 +325,7 @@ export class Sim {
         for (let i = 0; i < N; i++) if (this.trail[i] > 0) this.trail[i] = Math.max(0, this.trail[i] * 0.9965 - 0.00005);
         this.trailVersion++;
         this.dropRetired();
+        upkeepHour(this);
       }
       if (m % DAY === 0) this.endDay();
     }
@@ -320,7 +365,7 @@ export function newGame(seed: number): Sim {
   }));
   const s: State = {
     v: 1, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],
-    orders: [], groups: [], standing: [], rails: [], trains: [], log: [],
+    orders: [], groups: [], standing: [], rails: [], trains: [], wild: undefined as unknown as Wild, log: [],
     stats: { delivered: 0, lost: 0, kgkm: 0, late: 0, onTime: 0, falls: 0, days: [] }, milestones: {},
   };
   const sim = new Sim(s, terrain);

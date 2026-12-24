@@ -12,5 +12,5 @@ describe('long games', () => {
       expect(r.robots).toBeGreaterThan(8);
       expect(r.robots).toBeLessThanOrEqual(140);
       for (const p of sim.s.places) expect(p.size).toBeLessThanOrEqual(7.5);
-    }, 60000);
+    }, 240000);
 });

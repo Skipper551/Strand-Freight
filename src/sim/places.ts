@@ -75,3 +75,6 @@ export const PLACE_DEFS: PlaceDef[] = [
     needs: ['provisions', 'parts'], dist: [0, 0], angle: [0, 0], joinAt: 50,
   },
 ];
+
+const byKey = new Map(PLACE_DEFS.map((d) => [d.key, d]));
+export const defOf = (key: string) => byKey.get(key as (typeof PLACE_DEFS)[number]['key'])!;

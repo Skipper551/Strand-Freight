@@ -248,3 +248,16 @@ h1 { font-weight: 300; font-size: clamp(38px, 5.6vw, 76px); text-transform: uppe
 .costs span { white-space: nowrap; }
 .right .costs { display: flex; color: var(--dim); margin: 6px 4px 8px; }
 .mix .note { flex-basis: 100%; margin: 2px 0 0; font-size: 14px; }
+
+.forecast { position: absolute; left: 308px; bottom: 18px; display: flex; align-items: center; gap: 10px; padding: 5px 12px; background: linear-gradient(90deg, rgba(11, 16, 19, 0.88), rgba(11, 16, 19, 0.5)); border-top: 1px solid var(--line2); font-size: 14px; color: var(--dim); }
+.forecast .t { font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; }
+.forecast div { display: flex; }
+.forecast button { padding: 2px 8px; border-color: var(--line); border-right-width: 0; background: transparent; font-size: 13px; color: var(--dim); font-family: var(--mono); }
+.forecast button:last-child { border-right-width: 1px; }
+.forecast button.on { background: var(--cool); color: #0b0f12; }
+.forecast .wet { color: var(--cool); }
+
+.right.see { pointer-events: none; transition: opacity 0.12s; } .right.see button { pointer-events: auto; }
+.right.see.away { opacity: 0.14; }
+.log { white-space: normal; text-align: left; grid-template-columns: 74px minmax(0, 1fr); padding-right: 14px; box-sizing: border-box; } .log em { white-space: nowrap; } .log span { min-width: 0; overflow-wrap: anywhere; }
+.coach { bottom: 62px; } .toast { bottom: 112px; }

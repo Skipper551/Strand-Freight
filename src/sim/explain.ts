@@ -1,3 +1,5 @@
+import type { GoodId } from './goods';
+import { PLACE_DEFS } from './places';
 import { cellInfo, findPath } from './graph';
 import { laneGeo, type LaneGeo } from './lanes';
 import { blockReason, steepness, stepCost } from './move';
@@ -115,6 +117,17 @@ export function laneAccess(sim: Sim, line: Pick<Lane, 'pts' | 'step'>): Record<R
     out[t] = s.blocks[0]?.why ?? '';
   }
   return out;
+}
+
+/** Where more of a good could come from, for when nobody has any to spare. */
+export function whereFrom(sim: Sim, g: GoodId): string {
+  const by = PLACE_DEFS.filter((d) => d.makes[g]).sort((a, b) => b.makes[g]! - a.makes[g]!).map((d) => sim.s.places.find((p) => p.key === d.key)!);
+  const on = by.filter((p) => p.joined);
+  const off = by.filter((p) => !p.joined);
+  if (!on.length) return `${off[0].name} makes it, but is not connected yet`;
+  const names = on.map((p) => p.name).join(' and ');
+  if (off.length) return `${names} cannot make enough. ${off[0].name} makes it too, once connected`;
+  return `All of it is spoken for. ${names} would make more if supplied better`;
 }
 
 /** Which lanes a trip would need, ignoring closures and battery. */

@@ -1,6 +1,7 @@
 import type { GoodId, Stock } from './goods';
-import { layTrack, railhead } from './rail';
+import { layTrack, railhead, supplyByRail } from './rail';
 import type { Sim } from './sim';
+import { repairTick } from './upkeep';
 import { cellAt, Ground, inMap } from './terrain';
 import type { Lane, Struct, StructKind } from './types';
 
@@ -13,7 +14,12 @@ export interface StructDef {
   crew: number;
 }
 
-export const STRUCTS: Record<'generator', StructDef> = {
+export type Spot = 'generator' | 'shelter';
+export const STRUCTS: Record<Spot, StructDef> = {
+  shelter: {
+    kind: 'shelter', name: 'Timefall shelter', blurb: 'Keeps timefall off everything within 400 m. Robots with goods that spoil wait out the rain here.',
+    cost: { ceramics: 8, metals: 6 }, crew: 120,
+  },
   generator: {
     kind: 'generator', name: 'Generator', blurb: 'Charges robots that pass within 900 m, four at a time. Beside track, it powers 7 km of it.',
     cost: { metals: 8, resins: 4, cells: 3 }, crew: 150,
@@ -29,7 +35,7 @@ export function siteName(sim: Sim, base: string) {
   return `${base} ${LETTERS[n % LETTERS.length]}${n >= LETTERS.length ? ` ${Math.floor(n / LETTERS.length) + 1}` : ''}`;
 }
 
-export function placeStruct(sim: Sim, kind: 'generator', x: number, y: number): Struct {
+export function placeStruct(sim: Sim, kind: Spot, x: number, y: number): Struct {
   const d = STRUCTS[kind];
   const s: Struct = {
     id: sim.id('s'), kind, name: siteName(sim, d.name), x, y, state: 'supply', need: { ...d.cost }, got: {},
@@ -208,14 +214,15 @@ export function bridgeAt(sim: Sim, x: number, y: number, reach: number): Struct 
 
 export function crewTime(s: Struct) {
   const n = (s.pts?.length ?? 0) / 2;
-  return s.kind === 'generator' ? STRUCTS.generator.crew : s.kind === 'bridge' ? 120 + 14 * n : s.kind === 'road' ? 5 * n : 200;
+  return s.kind === 'generator' || s.kind === 'shelter' ? STRUCTS[s.kind].crew : s.kind === 'bridge' ? 120 + 14 * n : s.kind === 'road' ? 5 * n : 200;
 }
 
 /** Where a site's crew is standing. */
 export const crewSpot = (sim: Sim, s: Struct) => (s.kind === 'rail' ? railhead(sim, s) : null) ?? { x: s.x, y: s.y };
 
 export function buildTick(sim: Sim, minutes: number) {
-  let changed = false;
+  supplyByRail(sim);
+  let changed = repairTick(sim);
   for (const s of sim.s.structs) {
     if (s.kind === 'rail') {
       if (s.state !== 'done' && layTrack(sim, s, minutes)) changed = true;
@@ -235,7 +242,7 @@ export function buildTick(sim: Sim, minutes: number) {
         s.cond = 100;
         changed = true;
         const left = s.project ? sim.s.structs.filter((q) => q.project === s.project && q.state !== 'done').length : 0;
-        if (!left) sim.log('good', s.kind === 'road' ? `${s.name.replace(/ \d+$/, '')} is finished` : s.kind === 'bridge' ? `${s.name} is open` : `${s.name} is running`, { ref: s.id });
+        if (!left) sim.log('good', s.kind === 'road' ? `${s.name.replace(/ \d+$/, '')} is finished` : s.kind === 'bridge' ? `${s.name} is open` : s.kind === 'shelter' ? `${s.name} is up` : `${s.name} is running`, { ref: s.id });
         if (s.kind === 'generator' && !sim.s.milestones.power) sim.s.milestones.power = sim.min;
         if (s.kind === 'road' && !sim.s.milestones.road) sim.s.milestones.road = sim.min;
       }

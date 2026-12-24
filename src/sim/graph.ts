@@ -45,6 +45,7 @@ export interface Graph {
 export const BASE_RATE = 3.4;
 export const GEN_RATE = 2.2;
 export const GEN_RADIUS = 9;
+export const SHELTER_RADIUS = 4;
 /** A lane passing this close to a site serves it. */
 export const SITE_REACH = 3.5;
 
@@ -69,7 +70,7 @@ export function buildGraph(sim: Sim): Graph {
     ...sim.nodes(),
     ...sim.s.structs
       .filter((s) => (s.kind === 'generator' || s.kind === 'shelter') && s.state !== 'supply')
-      .map((s) => ({ id: s.id, x: s.x, y: s.y, r: SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' ? GEN_RATE : 0 })),
+      .map((s) => ({ id: s.id, x: s.x, y: s.y, r: SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' && s.cond > 10 ? GEN_RATE : 0 })),
   ];
   for (const n of nodes) vert(n.id, n.x, n.y, n.charge);
   for (const l of lanes) {
@@ -161,16 +162,24 @@ export function buildGraph(sim: Sim): Graph {
 
   // Generators: the closest point of each lane inside coverage becomes a charging stop.
   for (const g of sim.s.structs) {
-    if (g.kind !== 'generator' || g.state !== 'done') continue;
+    if (g.kind !== 'generator' || g.state !== 'done' || g.cond <= 10) continue;
     for (const l of lanes) {
       let best = -1;
       let bd = GEN_RADIUS;
+      const here = stops.get(l.id)!;
       for (let i = 0; i < l.pts.length / 2; i++) {
         const d = Math.hypot(l.pts[2 * i] - g.x, l.pts[2 * i + 1] - g.y);
-        if (d < bd) {
-          bd = d;
-          best = i;
+        if (d >= bd) continue;
+        // Two stops on one spot are no distance apart, so a robot sent to the second would never arrive at it.
+        // A place or junction inside the circle charges by itself; one outside it leaves the next spot along.
+        const same = here.find((a) => a.i === i && !(verts.get(a.v)!.charge > 0));
+        if (same) {
+          const q = verts.get(same.v)!;
+          if (Math.hypot(q.x - g.x, q.y - g.y) < GEN_RADIUS) q.charge = GEN_RATE;
+          else continue;
         }
+        bd = d;
+        best = i;
       }
       if (best < 0) continue;
       const close = stops.get(l.id)!.find((a) => Math.abs(a.i - best) < 2 && verts.get(a.v)!.charge > 0);
@@ -424,6 +433,9 @@ function mergeLegs(legs: Leg[]): Leg[] {
 }
 
 /** Battery needed to get from a node to the closest charger. 0 at a charger. */
+/** Spare charge a plan keeps over what the way to the next charger should take. */
+export const RESERVE = 1.3;
+
 export function toCharger(sim: Sim, kit: Kit, from: string): number {
   const g = sim.graph();
   const seen = new Map<string, number>([[from, 0]]);

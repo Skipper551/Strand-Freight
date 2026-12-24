@@ -13,6 +13,7 @@ import { Bar, Chip, clock, dur, many, num, Row, useGame } from './bits';
 import { coach } from './coach';
 import { Fleet, Routine } from './routine';
 import { robotStatus } from './status';
+import { CampPanel, Forecast, RainNote } from './wild';
 import { Build, PaveAll, RailPanel, Sites, StructPanel, ToolPanel, TrainPanel } from './works';
 import { alerts } from '../sim/alerts';
 
@@ -36,6 +37,7 @@ export function App() {
       <Left />
       <Right />
       <Alerts />
+      <Forecast />
       <Coach />
       <Toast />
       {g.menu && <Menu />}
@@ -208,7 +210,7 @@ function Orders() {
 function madeAt(k: GoodId): string {
   const by = PLACE_DEFS.filter((d) => d.makes[k]).map((d) => game.sim.s.places.find((p) => p.key === d.key)!);
   const off = by.find((p) => !p.joined);
-  return by.some((p) => p.joined) ? 'nobody has any to spare' : `made at ${off?.name}, not connected yet`;
+  return by.some((p) => p.joined) ? `none to spare${off ? `. ${off.name} makes it too` : ''}` : `made at ${off?.name}, not connected yet`;
 }
 
 function OrderCard({ o }: { o: Order }) {
@@ -301,6 +303,8 @@ function Right() {
   if (w) return <RailPanel key={w.id} l={w} close={<Close />} />;
   const t = s.kind === 'train' && sim.train(s.id);
   if (t) return <TrainPanel t={t} close={<Close />} />;
+  const camp = s.kind === 'camp' && sim.s.wild.camps.find((c) => c.id === s.id);
+  if (camp) return <CampPanel c={camp} close={<Close />} />;
   const l = s.kind === 'lane' && sim.lane(s.id);
   if (l && !l.retired) return <LanePanel l={l} />;
   return null;
@@ -483,6 +487,11 @@ function DraftPanel() {
               <span>fall risk</span>
             </div>
           </div>
+          {pl.toSrc && pl.toSrc.t > 45 && r.at && d.src && (
+            <p class="note">
+              {r.name} has to come from {sim.nameOf(r.at)} first, which takes {dur(pl.toSrc.t)}. No robot closer is free.
+            </p>
+          )}
           {pl.why && <p class="note bad">{pl.why}</p>}
           {gain >= 0.5 && pl.ok && (
             <p class="note">
@@ -535,6 +544,11 @@ function PlacePanel({ p }: { p: Place }) {
       <Row k="Size">
         {p.size.toFixed(2)} <span class="dim">{!p.joined ? 'steady' : p.sat > 0.6 ? 'growing' : p.sat < 0.56 ? 'shrinking' : 'steady'}</span>
       </Row>
+      {p.effects.map((e) => (
+        <p key={e.label} class="note warn">
+          {e.label}, {dur(e.until - sim.min)} to go.
+        </p>
+      ))}
       <h4>Needs</h4>
       <button class="ghost" onClick={() => (g.sourcesFor(p.id, null).length ? g.openDraft(p.id, null, 1) : g.say('Nothing it needs can be spared right now'))}>
         Send a mixed load of what it lacks most
@@ -584,6 +598,7 @@ function PlacePanel({ p }: { p: Place }) {
           . {many(here.length, 'robot')} here.
         </p>
       )}
+      <RainNote x={p.x} y={p.y} />
     </aside>
   );
 }
@@ -777,6 +792,10 @@ function Help() {
           <dd>Robots charge at bases, and at generators you build beside lanes. A robot will not set off if it could not reach a charger afterwards.</dd>
           <dt>Building</dt>
           <dd>Roads, bridges and track are built from goods your robots haul to each site. Trains need track from base to base with generators beside it.</dd>
+          <dt>Timefall</dt>
+          <dd>It ages cargo, robots and everything you build. The forecast is exact, so send around it, fit rain covers, or build shelters. Worn sites ask for repair materials.</dd>
+          <dt>MULEs and BTs</dt>
+          <dd>MULEs steal cargo near their camps and follow the traffic. BTs leave robots alone, but crews cannot work among them.</dd>
           <dt>Controls</dt>
           <dd>Drag to move, scroll or pinch to zoom, Space to pause, 1 to 4 for speed, R to lay a lane, Backspace to take back a waypoint, Esc to back out.</dd>
         </dl>

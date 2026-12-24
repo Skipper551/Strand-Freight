@@ -22,8 +22,9 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
       if (d < bd) (bd = d), (best = { kind: 'robot', id: r.id });
     }
     if (best) return best;
+    for (const c of s.s.wild.camps) if (Math.hypot(c.x - m.x, c.y - m.y) < 14 / z) return { kind: 'camp', id: c.id };
     for (const p of s.s.places) if (Math.hypot(p.x - m.x, p.y - m.y) < 24 / z) return { kind: 'place', id: p.id };
-    for (const q of s.s.structs) if (q.kind !== 'road' && q.kind !== 'rail' && Math.hypot(q.x - m.x, q.y - m.y) < 13 / z) return { kind: 'struct', id: q.id };
+    for (const q of s.s.structs) if ((q.kind !== 'road' && q.kind !== 'rail' || q.state !== 'done') && Math.hypot(q.x - m.x, q.y - m.y) < 13 / z) return { kind: 'struct', id: q.id };
     bd = 8 / z;
     for (const l of s.s.lanes) {
       if (l.retired) continue;
@@ -44,6 +45,13 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
   addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.tagName === 'SELECT' || (t as HTMLInputElement).type === 'checkbox') t.blur();
+  });
+  // A tool panel must not hide the ground being pointed at.
+  addEventListener('pointermove', (e) => {
+    const p = document.querySelector('.right.see');
+    if (!p) return;
+    const b = p.getBoundingClientRect();
+    p.classList.toggle('away', e.target === c && e.clientX > b.left && e.clientY < b.bottom && e.clientY > b.top);
   });
   c.addEventListener('contextmenu', (e) => e.preventDefault());
   c.addEventListener('pointerdown', (e) => {

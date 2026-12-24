@@ -16,8 +16,10 @@ export function robotStatus(r: Robot): { text: string; tone: string } {
       return { text: r.at ? `Charging at ${s.nameOf(r.at)}` : 'Charging on the road', tone: '' };
     case 'repair':
       return { text: `In repair at ${s.nameOf(r.at!)}`, tone: '' };
+    case 'shelter':
+      return { text: 'Sheltering from the timefall', tone: '' };
     case 'down':
-      return { text: 'Fell over, getting up', tone: 'warn' };
+      return { text: 'Knocked down, getting up', tone: 'warn' };
     case 'move':
       if (j?.kind === 'rescue') return { text: `Off to help ${s.robot(j.dst)?.name ?? 'a robot'}`, tone: '' };
       if (j?.kind === 'move') return { text: `Returning to ${s.nameOf(j.dst)}`, tone: '' };

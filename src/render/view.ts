@@ -1,9 +1,10 @@
 import { game } from '../game';
-import { GEN_RADIUS } from '../sim/graph';
+import { GEN_RADIUS, SHELTER_RADIUS } from '../sim/graph';
 import { GOODS, kgOf } from '../sim/goods';
 import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
-import { H, W } from '../sim/terrain';
+import { H, N, W } from '../sim/terrain';
+import { campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
 import type { Lane, Place, RailLine, Robot, Struct } from '../sim/types';
 import { TerrainGL } from './terrainGL';
 
@@ -24,6 +25,10 @@ export class View {
   private seenVer = -1;
   private seenSim: unknown = null;
   private lastDyn = 0;
+  private seenSky = '';
+  private rainPx = new Float32Array(N);
+  private btPx = new Float32Array(N);
+  private rainG = new Float32Array(GW * GH);
   private powerFade = 0;
   private lastTerrain = 0;
   private lastCam = '';
@@ -95,8 +100,11 @@ export class View {
       g.cam.x = W / 2 + Math.sin(now / 40000) * 120;
       g.cam.y = 130 + Math.cos(now / 52000) * 40;
     }
-    if ((this.seenTrail !== sim.trailVersion || this.seenVer !== sim.version) && now - this.lastDyn > 400) {
-      this.gl.setDynamic(sim.trail);
+    const sky = `${sim.weatherVersion},${g.forecast}`;
+    if ((this.seenTrail !== sim.trailVersion || this.seenVer !== sim.version || this.seenSky !== sky) && now - this.lastDyn > 450) {
+      this.layers(sim);
+      this.gl.setDynamic(sim.trail, this.rainPx, this.btPx);
+      this.seenSky = sky;
       this.seenTrail = sim.trailVersion;
       this.seenVer = sim.version;
       this.lastDyn = now;
@@ -120,6 +128,7 @@ export class View {
     x.globalAlpha = Math.min(1, Math.max(0, (intro - 0.35) * 2.2));
     x.lineCap = 'round';
     x.lineJoin = 'round';
+    this.wild();
     if (this.powerFade > 0) this.power();
     for (const l of sim.s.rails) this.rail(l);
     for (const s of sim.s.structs) if (s.pts) this.works(s);
@@ -127,13 +136,107 @@ export class View {
     this.paving();
     if (g.plan?.toDst && g.draft) this.route(g.plan);
     this.selectedRoute();
-    for (const s of sim.s.structs) if ((!s.pts && s.kind !== 'rail') || s.state !== 'done') this.struct(s);
+    for (const s of sim.s.structs) if ((!s.pts && s.kind !== 'rail') || s.state !== 'done' || (s.kind === 'bridge' && s.cond <= 10)) this.struct(s);
     for (const p of sim.s.places) this.place(p);
     this.trains(alpha);
     this.robots(alpha);
     this.stroke();
     this.toolGhost();
     x.globalAlpha = 1;
+  }
+
+  /** Spreads weather and BT areas over the map for the shader. */
+  layers(sim: typeof game.sim) {
+    const R = this.rainPx;
+    const g = this.rainG;
+    rainGrid(sim.s.wild.fronts, sim.min + game.forecast * 60, g);
+    if (g.some((v) => v > 0)) {
+      for (let y = 0; y < H; y++) {
+        const fy = Math.min(GH - 1.001, Math.max(0, (y + 0.5) / GRID - 0.5));
+        const j = Math.floor(fy);
+        const ky = fy - j;
+        for (let x = 0; x < W; x++) {
+          const fx = Math.min(GW - 1.001, Math.max(0, (x + 0.5) / GRID - 0.5));
+          const i = Math.floor(fx);
+          const kx = fx - i;
+          const o = j * GW + i;
+          R[y * W + x] = (g[o] * (1 - kx) + g[o + 1] * kx) * (1 - ky) + (g[o + GW] * (1 - kx) + g[o + GW + 1] * kx) * ky;
+        }
+      }
+    } else R.fill(0);
+    const B = this.btPx;
+    B.fill(0);
+    if (game.forecast) return;
+    for (const b of sim.s.wild.bts) {
+      const r = b.r * 1.15;
+      for (let y = Math.max(0, Math.floor(b.y - r)); y <= Math.min(H - 1, b.y + r); y++)
+        for (let x = Math.max(0, Math.floor(b.x - r)); x <= Math.min(W - 1, b.x + r); x++) {
+          const d = Math.hypot(x + 0.5 - b.x, y + 0.5 - b.y) / r;
+          if (d < 1) B[y * W + x] = Math.max(B[y * W + x], Math.min(1, (1 - d) * 2.4));
+        }
+    }
+  }
+
+  /** MULE ground and the names of BT areas. */
+  wild() {
+    const x = this.x;
+    const z = game.cam.z;
+    const placing = game.tool !== 'none' && game.tool !== 'edit';
+    for (const b of game.sim.s.wild.bts) {
+      if (game.forecast) break;
+      if (placing) {
+        x.beginPath();
+        x.arc(this.sx(b.x), this.sy(b.y), b.r * z, 0, 7);
+        x.strokeStyle = 'rgba(214,196,160,.55)';
+        x.lineWidth = 1;
+        x.setLineDash([2, 5]);
+        x.stroke();
+        x.setLineDash([]);
+      }
+      if (z > 1.9) this.label(placing ? 'BTs, no crews' : 'BTs', this.sx(b.x), this.sy(b.y) + 4, 'rgba(226,214,190,.85)', 12);
+    }
+    for (const c of game.sim.s.wild.camps) {
+      const r = campReach(c) * z;
+      const on = game.sel?.id === c.id || game.hover?.id === c.id;
+      const ring = (cx: number, cy: number, a: number, dash: number[]) => {
+        x.beginPath();
+        x.arc(cx, cy, r, 0, 7);
+        x.fillStyle = `rgba(238,116,97,${0.1 * a})`;
+        x.fill();
+        x.setLineDash(dash);
+        x.strokeStyle = `rgba(238,116,97,${(on ? 0.95 : 0.6) * a})`;
+        x.lineWidth = on ? 1.8 : 1.2;
+        x.stroke();
+        x.setLineDash([]);
+      };
+      const px = this.sx(c.x);
+      const py = this.sy(c.y);
+      ring(px, py, 1, [9, 4]);
+      if (c.next) {
+        const nx = this.sx(c.next.x);
+        const ny = this.sy(c.next.y);
+        ring(nx, ny, 0.8, [2, 6]);
+        x.beginPath();
+        x.moveTo(px, py);
+        x.lineTo(nx, ny);
+        x.strokeStyle = 'rgba(238,116,97,.4)';
+        x.setLineDash([2, 6]);
+        x.stroke();
+        x.setLineDash([]);
+        this.label('MULEs moving here', nx, ny + 4, C.bad, 12);
+      }
+      // Two crossed poles stand for a camp.
+      const k = 6;
+      x.strokeStyle = C.bad;
+      x.lineWidth = 2;
+      x.beginPath();
+      x.moveTo(px - k, py + k * 0.8);
+      x.lineTo(px + k * 0.35, py - k);
+      x.moveTo(px + k, py + k * 0.8);
+      x.lineTo(px - k * 0.35, py - k);
+      x.stroke();
+      if (z > 1.9 || on) this.label('MULE camp', px, py + 20, C.bad, 12);
+    }
   }
 
   /** Reach of every charger, drawn as one merged outline. */
@@ -221,7 +324,13 @@ export class View {
     }
     const w = Math.max(2.4, Math.min(12, z * 0.55));
     const fine = s.cond > 60 ? 1 : 0.55;
-    if (s.kind === 'bridge') {
+    if (s.kind === 'bridge' && s.cond <= 10) {
+      x.strokeStyle = C.bad;
+      x.lineWidth = 3;
+      x.setLineDash([4, 6]);
+      x.stroke();
+      x.setLineDash([]);
+    } else if (s.kind === 'bridge') {
       x.lineCap = 'butt';
       x.strokeStyle = 'rgba(9,12,15,.8)';
       x.lineWidth = w + 5;
@@ -240,6 +349,14 @@ export class View {
       x.strokeStyle = 'rgba(38,44,48,.96)';
       x.lineWidth = w;
       x.stroke();
+    }
+    if (s.cond < 45 && s.cond > 10) {
+      // Worn through in places.
+      x.strokeStyle = 'rgba(233,200,116,.5)';
+      x.lineWidth = 1.4;
+      x.setLineDash([2, 8]);
+      x.stroke();
+      x.setLineDash([]);
     }
     if (sel) {
       x.strokeStyle = C.coolDim + '.35)';
@@ -504,9 +621,9 @@ export class View {
     const sel = game.sel?.id === s.id || game.draft?.dst === s.id;
     const hov = game.hover?.id === s.id;
     if (px < -200 || py < -200 || px > this.w + 200 || py > this.h + 200) return;
-    if (s.kind === 'generator' && (sel || hov || game.tool === 'generator')) {
+    if ((s.kind === 'generator' || s.kind === 'shelter') && (sel || hov || game.tool === s.kind)) {
       x.beginPath();
-      x.arc(px, py, GEN_RADIUS * game.cam.z, 0, 7);
+      x.arc(px, py, (s.kind === 'shelter' ? SHELTER_RADIUS : GEN_RADIUS) * game.cam.z, 0, 7);
       x.strokeStyle = C.netDim + '.45)';
       x.lineWidth = 1;
       x.setLineDash([5, 5]);
@@ -526,14 +643,26 @@ export class View {
     x.fillStyle = 'rgba(11,15,18,.90)';
     x.fill();
     x.lineWidth = 1.6;
-    x.strokeStyle = s.state === 'done' ? C.net : '#b9ccd4';
+    x.strokeStyle = s.state === 'done' ? (s.cond <= 10 ? C.bad : C.net) : '#b9ccd4';
     if (s.state !== 'done') x.setLineDash([3, 3]);
     x.stroke();
     x.setLineDash([]);
     if (s.kind !== 'generator') {
       x.fillStyle = '#b9ccd4';
       if (s.kind === 'bridge') x.fillRect(px - r * 0.55, py - 1, r * 1.1, 2);
-      else if (s.kind === 'rail') for (const k of [-0.3, 0.3]) x.fillRect(px + r * k - 0.7, py - r * 0.5, 1.4, r);
+      else if (s.kind === 'shelter') {
+        x.beginPath();
+        x.moveTo(px - r * 0.6, py + r * 0.1);
+        x.lineTo(px, py - r * 0.5);
+        x.lineTo(px + r * 0.6, py + r * 0.1);
+        x.moveTo(px - r * 0.36, py + r * 0.05);
+        x.lineTo(px - r * 0.36, py + r * 0.55);
+        x.moveTo(px + r * 0.36, py + r * 0.05);
+        x.lineTo(px + r * 0.36, py + r * 0.55);
+        x.strokeStyle = s.state === 'done' ? C.net : '#b9ccd4';
+        x.lineWidth = 1.5;
+        x.stroke();
+      } else if (s.kind === 'rail') for (const k of [-0.3, 0.3]) x.fillRect(px + r * k - 0.7, py - r * 0.5, 1.4, r);
       else x.fillRect(px - 1.2, py - r * 0.5, 2.4, r);
     }
     if (s.kind === 'generator') {
@@ -548,7 +677,7 @@ export class View {
       x.fillStyle = s.state === 'done' ? C.net : '#b9ccd4';
       x.fill();
     }
-    if (s.state !== 'done') {
+    if (s.state !== 'done' || (s.fix && !s.pts)) {
       const f = s.state === 'build' ? s.progress : suppliedShare(s);
       x.beginPath();
       x.arc(px, py, r + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f);
@@ -766,14 +895,15 @@ export class View {
 
   mouse = { x: -99, y: -99 };
   toolGhost() {
-    if (game.tool !== 'generator') return;
+    if (game.tool !== 'generator' && game.tool !== 'shelter') return;
+    const reach = game.tool === 'shelter' ? SHELTER_RADIUS : GEN_RADIUS;
     const x = this.x;
     const m = this.toMap(this.mouse.x, this.mouse.y);
     const at = game.siteSpot(m.x, m.y);
     const px = this.sx(at.x);
     const py = this.sy(at.y);
     x.beginPath();
-    x.arc(px, py, GEN_RADIUS * game.cam.z, 0, 7);
+    x.arc(px, py, reach * game.cam.z, 0, 7);
     x.fillStyle = C.netDim + '.07)';
     x.fill();
     x.strokeStyle = C.netDim + '.8)';

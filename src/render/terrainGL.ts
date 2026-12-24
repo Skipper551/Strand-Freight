@@ -185,6 +185,15 @@ void main(){
   mist = smoothstep(.40,.78,mist + .16*(1.-smoothstep(.0,.34,e)) - .12*smoothstep(.25,.6,e));
   c = mix(c, vec3(.42,.47,.50), mist*.30*(1.-.35*fine));
 
+  // BT ground: tar welling up, with a dull sheen crawling over it
+  if(d.a > .01){
+    float bn = fbm(p*.30 + vec2(uTime*.018,-uTime*.012));
+    float bt = smoothstep(.20,.62, d.a*(.45+1.05*bn));
+    c = mix(c, vec3(.010,.011,.014), bt*.80);
+    float vein = 1.-smoothstep(.0,.045,abs(fbm(p*.42+bn*1.7+vec2(uTime*.022,uTime*.015))-.5));
+    c += vec3(.23,.19,.12)*vein*bt*.40;
+  }
+
   // Timefall: the land goes dark and wet under it, with rain falling across
   if(d.b > .01){
     float edge_ = d.b*(.72+.56*fbm(p*.22 + vec2(-uTime*.05, uTime*.02)));

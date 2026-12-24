@@ -1,7 +1,12 @@
 import { usage } from './economy';
 import { GOODS, type GoodId } from './goods';
 import { PLACE_DEFS } from './places';
+import { whereFrom } from './explain';
+import { eventText, eventTitle } from './events';
+import { railSide } from './rail';
 import type { Sim } from './sim';
+import type { Struct } from './types';
+import { nearestPlace } from './wild';
 import { ROBOTS } from './robotTypes';
 
 export interface Alert {
@@ -12,6 +17,9 @@ export interface Alert {
   fix: string;
   ref?: string;
 }
+
+/** A site no robot can get to, with no track beside it either. */
+export const offLane = (sim: Sim, q: Struct) => !sim.graph().verts.get(q.id)?.edges.length && !railSide(sim, q);
 
 /** Notes on a standing order that mean it cannot run at all. */
 export const STALLED = /range|closed|cannot cross|No lane joins/;
@@ -26,6 +34,22 @@ export function alerts(sim: Sim): Alert[] {
     out.push({ key: `st${r.id}`, tone: 'bad', text: `${r.name} is stranded`, fix: help ? `${sim.robot(r.rescuer!)!.name} is on the way` : r.wait, ref: r.id });
   }
   if (stuck.length > 3) out.push({ key: 'st+', tone: 'bad', text: `${stuck.length - 3} more robots are stranded`, fix: 'See the Fleet tab', ref: stuck[3].id });
+
+  for (const e of s.wild.events)
+    out.push({ key: e.id, tone: e.on ? 'bad' : 'warn', text: eventTitle(sim, e), fix: e.on ? eventText(sim, e) : `In ${Math.max(1, Math.round((e.at - sim.min) / 60))}h. ${eventText(sim, e)}`, ref: e.node });
+  for (const c of s.wild.camps) {
+    const near = nearestPlace(sim, c.x, c.y).name;
+    if (c.next) out.push({ key: `mv${c.id}`, tone: 'warn', text: `MULEs near ${near} are moving camp`, fix: `Heading for ${nearestPlace(sim, c.next.x, c.next.y).name} in about ${Math.max(1, Math.round((c.next.at - sim.min) / 60))}h. The new ground is marked on the map`, ref: c.id });
+    else if (sim.min - c.last < 480) out.push({ key: `rb${c.id}`, tone: 'bad', text: `MULEs near ${near} are robbing robots`, fix: 'Lay a lane around the camp, or set the group to take the safest routes', ref: c.id });
+  }
+  const cut = s.structs.filter((q) => q.state === 'supply' && offLane(sim, q));
+  if (cut.length) out.push({ key: 'ol', tone: 'warn', text: cut.length === 1 ? `No lane reaches ${cut[0].name}` : `No lane reaches ${cut.length} sites`, fix: 'Lay a lane to it, or robots cannot bring materials', ref: cut[0].id });
+  const down = s.structs.filter((q) => q.state === 'done' && q.cond <= 10 && q.kind !== 'rail' && q.kind !== 'road');
+  for (const q of down.slice(0, 2)) out.push({ key: `dn${q.id}`, tone: 'bad', text: `${q.name} is out of action`, fix: 'Haul repair materials to it', ref: q.id });
+  const held = s.structs.filter((q) => q.halted);
+  if (held.length) out.push({ key: 'bt', tone: 'warn', text: `${held.length === 1 ? `Work at ${held[0].name} has` : `Work at ${held.length} sites has`} stopped`, fix: held[0].halted!, ref: held[0].id });
+  const poor = s.structs.filter((q) => q.fix && q.cond < 45 && q.cond > 10);
+  if (poor.length > 2 && !s.groups.some((q) => q.build)) out.push({ key: 'up', tone: 'warn', text: `${poor.length} sites are wearing out`, fix: 'Let a group haul materials to building sites, in the Standing tab', ref: poor[0].id });
 
   // Queues, by place and cause.
   const queues = new Map<string, { n: number; long: number }>();
@@ -60,7 +84,7 @@ export function alerts(sim: Sim): Alert[] {
     out.push({
       key: `dry${p.id}`, tone: main === 'provisions' || main === 'medicine' ? 'bad' : 'warn',
       text: `${p.name} is out of ${GOODS[main].name.toLowerCase()}${dry.length > 1 ? ` and ${dry.length - 1} more` : ''}`,
-      fix: way ? `${Math.round(way)} crates on the way` : src ? 'Nothing is on the way' : 'No connected place has any to spare',
+      fix: way ? `${Math.round(way)} crates on the way` : src ? 'Nothing is on the way' : whereFrom(sim, main),
       ref: p.id,
     });
   }

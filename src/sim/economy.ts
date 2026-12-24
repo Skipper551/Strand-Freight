@@ -64,6 +64,8 @@ export function economyTick(sim: Sim, minutes: number) {
       wsum += w;
     }
     p.sat = sum / wsum;
+    // A place that is kept well supplied warms to you even when it has nothing left to ask for.
+    if (p.received >= 20 && p.sat > 0.85 && p.trust < 60) p.trust += 4 * dt;
     for (const g of Object.keys(d.makes) as GoodId[]) {
       const cap = storeCap(p, g);
       const have = p.stock[g] ?? 0;
@@ -220,8 +222,8 @@ export function loseCargo(sim: Sim, dst: string, items: Item[], why: string) {
   const n = items.reduce((s, i) => s + i.qty, 0);
   if (!n) return;
   sim.s.stats.lost += n;
-  if (p) p.trust = Math.max(5, p.trust - Math.min(6, 2 + n / 6));
-  void why;
+  // Nobody blames you as much for a robbery as for a load left to rot.
+  if (p) p.trust = Math.max(5, p.trust - (why === 'stolen' ? Math.min(1, n / 12) : Math.min(6, 2 + n / 6)));
 }
 
 export type { Order };

@@ -6,6 +6,7 @@ import type { Sim } from './sim';
 import { cellAt, Ground, H, heightAt, N, W, type Terrain } from './terrain';
 import type { Place, RailLine, Struct, Train } from './types';
 import { TICKS_PER_MIN } from './const';
+import { trainRaid } from './wild';
 
 /** Steepest track a train can climb, percent. */
 export const RAIL_GRADE = 5;
@@ -148,7 +149,7 @@ export function feed(sim: Sim, pts: number[], ends: boolean): Uint8Array {
     light(n - 1);
   }
   for (const g of sim.s.structs) {
-    if (g.kind !== 'generator' || g.state !== 'done') continue;
+    if (g.kind !== 'generator' || g.state !== 'done' || g.cond <= 10) continue;
     let best = -1;
     let bd = 9;
     for (let i = 0; i < n; i++) {
@@ -161,6 +162,12 @@ export function feed(sim: Sim, pts: number[], ends: boolean): Uint8Array {
 }
 
 export const isStation = (p: Place) => p.joined && (p.kind === 'city' || p.kind === 'dc');
+
+/** What one end of a line took to build. */
+export const railNeed = (sim: Sim, l: RailLine, side: 0 | 1) => {
+  const n = l.pts.length / 2;
+  return side ? needFor(sim, l.pts, l.step, n >> 1, n) : needFor(sim, l.pts, l.step, 0, n >> 1);
+};
 
 /** Marks out a line. Track is laid outward from a depot at each end as materials reach it. */
 export function addRail(sim: Sim, raw: Pt[], a: string, b: string): RailLine | string {
@@ -268,13 +275,13 @@ const other = (l: RailLine, at: string) => (l.a === at ? l.b : l.a);
 /** Kilograms at one station that the other end is asking for. */
 function waiting(sim: Sim, from: string, to: string): number {
   let kg = 0;
-  for (const g of GOOD_IDS) kg += Math.min(sim.spare(from, g), sim.want(to, g)) * GOODS[g].kg;
+  for (const g of GOOD_IDS) kg += Math.min(sim.give(from, to, g), sim.want(to, g)) * GOODS[g].kg;
   return kg;
 }
 
 /** Puts whatever the far end lacks most on board, up to capacity. */
 function loadTrain(sim: Sim, t: Train, p: Place, to: string) {
-  const list = GOOD_IDS.map((g) => ({ g, q: Math.floor(Math.min(sim.spare(p.id, g), sim.want(to, g))) }))
+  const list = GOOD_IDS.map((g) => ({ g, q: Math.floor(Math.min(sim.give(p.id, to, g), sim.want(to, g))) }))
     .filter((c) => c.q >= 1)
     .sort((a, b) => sim.want(to, b.g) / sim.target(sim.place(to)!, b.g) - sim.want(to, a.g) / sim.target(sim.place(to)!, a.g));
   let room = TRAIN_KG - kgOf(t.cargo);
@@ -347,6 +354,44 @@ export function minuteTrains(sim: Sim) {
   }
 }
 
+/** Minutes for a train to run between two samples, at the pace the track allows now. */
+export function railTime(sim: Sim, l: RailLine, from: number, to: number): number {
+  const lit = sim.railFeed(l);
+  let t = 0;
+  for (let i = Math.max(0, Math.floor(Math.min(from, to))); i < Math.min(l.pts.length / 2 - 1, Math.max(from, to)); i++) {
+    const c = l.cond[Math.min(l.cond.length - 1, Math.floor(i / SECTION))];
+    t += l.step / ((lit[i] ? FAST : CRAWL) * (c < 45 ? 0.45 : 1));
+  }
+  return t;
+}
+
+/** Sites beside finished track that a line's own crew can supply from either base. */
+export const railSide = (sim: Sim, s: Struct): RailLine | null => {
+  if (s.kind === 'rail') return null;
+  for (const l of sim.s.rails) {
+    const n = l.pts.length / 2;
+    const [a, b] = laid(sim, l);
+    for (let i = 0; i < n; i++) if ((i <= a || i >= n - 1 - b) && Math.hypot(l.pts[2 * i] - s.x, l.pts[2 * i + 1] - s.y) < 9) return l;
+  }
+  return null;
+};
+/** Every ten minutes a crew brings a crate of each thing a trackside site lacks. */
+export function supplyByRail(sim: Sim) {
+  if (!sim.s.rails.length) return;
+  for (const s of sim.s.structs) {
+    if (s.kind === 'rail' || (s.state !== 'supply' && !s.fix)) continue;
+    const l = railSide(sim, s);
+    if (!l) continue;
+    for (const g of Object.keys(s.need) as GoodId[]) {
+      if (sim.want(s.id, g) < 1) continue;
+      const from = [l.a, l.b].find((p) => sim.spare(p, g) >= 1);
+      if (!from) continue;
+      sim.place(from)!.stock[g]! -= 1;
+      s.got[g] = (s.got[g] ?? 0) + 1;
+    }
+  }
+}
+
 export function stepTrain(sim: Sim, t: Train) {
   if (t.state !== 'run') {
     t.px = t.x;
@@ -371,6 +416,7 @@ export function stepTrain(sim: Sim, t: Train) {
   const goal = (lit[i] ? FAST : CRAWL) * (cond < 45 ? 0.45 : 1);
   t.v += (goal - t.v) * 0.05;
   t.s += (t.dir * t.v * DT) / l.step;
+  if (Math.round(t.s) !== i) trainRaid(sim, t, cellAt(l.pts[2 * i], l.pts[2 * i + 1]), l.step);
   const done = t.dir > 0 ? t.s >= n - 1 : t.s <= 0;
   if (done) {
     t.s = t.dir > 0 ? n - 1 : 0;

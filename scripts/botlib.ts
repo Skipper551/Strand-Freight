@@ -82,6 +82,7 @@ export class Builder {
     const s = sim.s;
     if (!this.group) {
       const g = addGroup(sim, 'Main');
+      g.cover = true;
       g.build = true;
       this.group = g.id;
     }
@@ -120,6 +121,18 @@ export class Builder {
             break;
           }
         }
+      }
+    }
+    // Lay a way around every new MULE camp, once.
+    for (const c of s.wild.camps) {
+      const k = `${c.id}${Math.round(c.x)}`;
+      if (this.lit.has(k)) continue;
+      this.lit.add(k);
+      for (const l of s.lanes.filter((q) => !q.retired)) {
+        let risk = 0;
+        for (let i = 0; i < l.pts.length; i += 2) risk += sim.muleAt(Math.floor(l.pts[i + 1]) * 480 + Math.floor(l.pts[i])) * l.step;
+        const m = l.pts.length;
+        if (risk > 0.03 && drawLane(sim, { x: l.pts[0], y: l.pts[1] }, { x: l.pts[m - 2], y: l.pts[m - 1] })) this.say(`bypass for ${l.name}`);
       }
     }
     // Pave what is linked once ceramics pile up, one lane at a time.
@@ -177,7 +190,8 @@ export function summary(sim: Sim) {
   return {
     day: +(sim.min / 1440).toFixed(1), joined: s.places.filter((p) => p.joined).length, robots: s.robots.length, cap: sim.fleetCap(),
     roads: s.structs.filter((q) => q.kind === 'road' && q.state === 'done').length, rails: s.rails.map((r) => sim.s.structs.filter((q) => q.rail === r.id).map((q) => Math.round(q.progress * 100)).join('/')).join(' '),
-    trains: s.trains.map((t) => t.moved).join(' '), delivered: s.stats.delivered, lost: s.stats.lost, falls: s.stats.falls, stranded: st('stranded'), idle: st('idle'),
+    trains: s.trains.map((t) => t.moved).join(' '), wear: Math.round(s.structs.filter((q) => q.state === 'done' && q.kind !== 'rail').reduce((a, q, _, l) => a + q.cond / l.length, 0)), broken: s.structs.filter((q) => q.state === 'done' && q.cond <= 10).length, fixing: s.structs.filter((q) => q.fix).length,
+    camps: s.wild.camps.map((c) => `${c.str.toFixed(1)}:${c.taken}`).join(' '), events: s.wild.events.map((e) => e.kind + (e.on ? '!' : '?')).join(' '), delivered: s.stats.delivered, lost: s.stats.lost, falls: s.stats.falls, stranded: st('stranded'), idle: st('idle'),
     size: s.places.map((p) => p.size.toFixed(1)).join(' '), sat: s.places.map((p) => Math.round(p.sat * 100)).join(' '), trust: s.places.map((p) => Math.round(p.trust)).join(' '),
   };
 }

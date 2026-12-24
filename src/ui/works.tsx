@@ -2,10 +2,12 @@ import { useState } from 'preact/hooks';
 import { game, type Tool } from '../game';
 import { planPave, STRUCTS } from '../sim/build';
 import { GOODS, kgOf, type GoodId, type Stock } from '../sim/goods';
-import { buildTrain, isOpen, laid, planRail, RAIL_FEED, removeRail, TRAIN_BUILD, TRAIN_COST, TRAIN_KG, TRAINS_PER_LINE } from '../sim/rail';
+import { offLane } from '../sim/alerts';
+import { buildTrain, isOpen, isStation, laid, planRail, railSide, railTime, RAIL_FEED, removeRail, TRAIN_BUILD, TRAIN_COST, TRAIN_KG, TRAINS_PER_LINE } from '../sim/rail';
 import type { Lane, RailLine, Struct, Train } from '../sim/types';
 import { sfx } from './audio';
 import { Bar, Chip, dur, many, num, Row } from './bits';
+import { RainNote } from './wild';
 
 export function Costs({ need, have }: { need: Stock; have?: Stock }) {
   return (
@@ -22,6 +24,7 @@ export function Costs({ need, have }: { need: Stock; have?: Stock }) {
 const TOOLS: { t: Tool; name: string; note: string; text: string; cost?: Stock }[] = [
   { t: 'draw', name: 'Lane', note: 'key R', text: 'A route robots can use. Free. Click waypoints and it finds the way between them.' },
   { t: 'generator', name: STRUCTS.generator.name, note: dur(STRUCTS.generator.crew), text: STRUCTS.generator.blurb, cost: STRUCTS.generator.cost },
+  { t: 'shelter', name: 'Shelter', note: dur(STRUCTS.shelter.crew), text: STRUCTS.shelter.blurb, cost: STRUCTS.shelter.cost },
   { t: 'road', name: 'Road', note: 'per 2.4 km', text: 'Paves a lane. Faster, kinder to robots, and gentler to climb, so Coursers can use it.', cost: { ceramics: 12, resins: 6 } },
   { t: 'bridge', name: 'Bridge', note: 'by length', text: 'Carries any robot over a river dry. Point at a crossing to see what it takes.' },
   { t: 'rail', name: 'Track', note: 'base to base', text: 'Trains move six tonnes at a time. Track needs gentle ground and power beside it.' },
@@ -67,8 +70,11 @@ export function SiteNeeds({ s }: { s: Struct }) {
   const g = game;
   const keys = Object.keys(s.need) as GoodId[];
   const open = keys.filter((k) => s.need[k]! - (s.got[k] ?? 0) - g.sim.due(s.id, k) > 0);
+  const side = railSide(g.sim, s);
   return (
     <div class="needs">
+      {side && <p class="note">Beside the track, so its crews bring the materials.</p>}
+      {!side && offLane(g.sim, s) && <p class="note bad">No lane reaches it. Lay one to the marker first.</p>}
       {open.length > 1 && (
         <button class="all" onClick={() => g.openDraft(s.id, null, 1)}>
           <span>Send a mixed load</span>
@@ -97,11 +103,14 @@ export function SiteNeeds({ s }: { s: Struct }) {
 export function Sites() {
   const g = game;
   const all = g.sim.s.structs.filter((q) => q.state === 'supply');
+  const worn = g.sim.s.structs.filter((q) => q.fix && q.state === 'done');
   const single = all.filter((s) => s.kind !== 'road');
   const projects = new Map<string, Struct[]>();
   for (const s of all) if (s.kind === 'road') projects.set(s.project!, [...(projects.get(s.project!) ?? []), s]);
+  const crew = g.sim.s.groups.filter((q) => q.build).map((q) => q.name);
   return (
     <>
+      {all.length > 0 && <p class="empty">{crew.length ? `${crew.join(' and ')} will haul these on their own. Send is there if you want one sooner.` : 'Nobody hauls these on their own yet. Send loads by hand, or let a group haul to building sites in the Standing tab.'}</p>}
       {[...projects.entries()].map(([id, list]) => {
         const total = g.sim.s.structs.filter((q) => q.project === id && q.kind === 'road').length;
         // The next part that is still short of something nobody is bringing.
@@ -127,6 +136,21 @@ export function Sites() {
           <SiteNeeds s={s} />
         </div>
       ))}
+      {worn.length > 0 && <h4>Repairs</h4>}
+      {worn.length > 0 && !g.sim.s.groups.some((q) => q.build) && <p class="empty">A group that hauls to building sites also keeps these supplied. Set one in the Standing tab.</p>}
+      {worn
+        .slice()
+        .sort((a, b) => a.cond - b.cond)
+        .slice(0, 5)
+        .map((s) => (
+          <button key={s.id} class="card" onClick={() => g.select({ kind: 'struct', id: s.id }, true)}>
+            <span class="h">
+              <b>{s.name}</b>
+              <em class={s.cond <= 10 ? 'bad' : s.cond < 45 ? 'warn' : ''}>{Math.round(s.cond)}%</em>
+            </span>
+          </button>
+        ))}
+      {worn.length > 5 && <p class="empty">and {worn.length - 5} more</p>}
     </>
   );
 }
@@ -144,7 +168,7 @@ export function ToolPanel() {
     if (!r) return null;
     const l = g.sim.lane(r.lane)!;
     return (
-      <aside class="right">
+      <aside class="right see">
         {cancel}
         <h3>Road</h3>
         <p class="sub">{l.name}</p>
@@ -163,10 +187,19 @@ export function ToolPanel() {
   if (g.tool === 'rail') {
     const i = g.railInfo;
     return (
-      <aside class="right">
+      <aside class="right see">
         {cancel}
         <h3>New line</h3>
         {!i && <p class="sub">Click a base, then the base to connect. Waypoints steer it. Gentle grades only, so it winds where the land does.</p>}
+        {g.stroke && !g.finishing() && (
+          <div class="pair">
+            {g.sim.s.places.filter((p) => isStation(p) && p.id !== g.stroke!.from.node).map((p) => (
+              <button key={p.id} onClick={() => g.railTo(p.id)}>
+                Lay to {p.name.replace(' Knot City', '')}
+              </button>
+            ))}
+          </div>
+        )}
         {i && (
           <>
             <div class="big3">
@@ -185,10 +218,11 @@ export function ToolPanel() {
             </div>
             <h4>Materials</h4>
             <Costs need={i.need} />
+            <p class="note">Shared between a depot at each base. Groups that haul to building sites bring them over time.</p>
             <ul class="why">
               {i.dug > 0.1 && <li>Cuttings and banks for {i.dug.toFixed(1)} km, which cost extra</li>}
               {i.rivers > 0 && <li>{many(i.rivers, 'river crossing')}, bridged as part of the line</li>}
-              {i.dark > 1 && <li class="warn">Trains crawl without power. Each generator beside the track feeds {((RAIL_FEED * 2) / 10).toFixed(0)} km</li>}
+              {i.dark > 1 && <li class="warn">Trains crawl without power. Each generator beside the track feeds {((RAIL_FEED * 2) / 10).toFixed(0)} km, and once track is laid there its crews bring the materials</li>}
             </ul>
           </>
         )}
@@ -247,11 +281,21 @@ export function StructPanel({ s, close, remove }: { s: Struct; close: preact.Com
           {wait > 1 && <p class="note warn">Busy spot. A second generator nearby would clear the queue.</p>}
         </>
       )}
-      {s.state === 'done' && s.kind !== 'generator' && (
+      {s.state === 'done' && s.kind === 'shelter' && <p class="sub">{STRUCTS.shelter.blurb}</p>}
+      {s.state === 'done' && (
         <Row k="Condition">
           {Math.round(s.cond)}% <Bar v={s.cond / 100} />
         </Row>
       )}
+      {s.state === 'done' && s.fix && (
+        <>
+          <p class={`note ${s.cond <= 10 ? 'bad' : ''}`}>
+            {s.cond <= 10 ? 'It has failed and does nothing until it is repaired.' : 'Worn by timefall. It keeps working, but worse, and fails at 10%.'} To repair it, crews need:
+          </p>
+          <SiteNeeds s={s} />
+        </>
+      )}
+      {s.kind !== 'rail' && <RainNote x={s.x} y={s.y} />}
       {line ? (
         <button class="ghost" onClick={() => g.select({ kind: 'rail', id: line.id })}>
           See the line
@@ -269,7 +313,10 @@ const trainText = (t: Train) => {
   const s = game.sim;
   if (t.state === 'assembly') return `In assembly at ${s.nameOf(t.at!)}, ${dur(t.timer)} left`;
   const l = s.rail(t.line);
-  if (t.state === 'run') return t.wait || `Under way to ${s.nameOf(t.dir > 0 ? l!.b : l!.a)}`;
+  if (t.state === 'run') {
+    const left = railTime(s, l!, t.s, t.dir > 0 ? l!.pts.length / 2 - 1 : 0);
+    return `${t.wait ? `${t.wait}. ` : ''}${s.nameOf(t.dir > 0 ? l!.b : l!.a)} in ${dur(left)}`;
+  }
   return t.wait ? `${t.wait}, at ${s.nameOf(t.at!)}` : `Unloading at ${s.nameOf(t.at!)}`;
 };
 
@@ -301,7 +348,7 @@ export function RailPanel({ l, close }: { l: RailLine; close: preact.ComponentCh
           </Row>
           {l.depots.map((d) => {
             const st = s.struct(d);
-            if (!st || st.state === 'done') return null;
+            if (!st || (st.state === 'done' && !st.fix)) return null;
             return (
               <div key={d}>
                 <h4>{st.name}</h4>
@@ -312,15 +359,22 @@ export function RailPanel({ l, close }: { l: RailLine; close: preact.ComponentCh
           })}
         </>
       )}
+      {open && l.depots.map((d) => s.struct(d)).filter((d) => d?.fix).map((d) => (
+        <div key={d!.id}>
+          <h4>Repairs, {d!.name}</h4>
+          <SiteNeeds s={d!} />
+        </div>
+      ))}
       {open && (
-        <Row k="Worst stretch">
+        <Row k="Track condition, worst part">
           {Math.round(worst)}% <Bar v={worst / 100} />
         </Row>
       )}
       <Row k="Without power">
         {info.dark < 0.1 ? 'none' : `${info.dark.toFixed(1)} km`}
       </Row>
-      {info.dark > 1 && <p class="note warn">Trains crawl over the dark stretches. Put generators within 900 m of the track there.</p>}
+      {open && <Row k="Trip time">{dur(railTime(s, l, 0, l.pts.length / 2 - 1))}</Row>}
+      {info.dark > 1 && <p class="note warn">Trains crawl over the dark stretches. Put generators within 900 m of the track there. No lane is needed: track crews supply them.</p>}
       {open && (
         <>
           <h4>Trains</h4>

@@ -1,5 +1,6 @@
 import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
-import { addRail, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
+import { offLane } from './sim/alerts';
+import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
 import { addGroup, addLane, addStanding, buildAt, knows, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
 import { pack, planTrip, rankSources, type TripPlan } from './sim/dispatch';
 import { laneAccess, surveyLine, surveyLegs, type Survey } from './sim/explain';
@@ -15,8 +16,8 @@ import { H, W } from './sim/terrain';
 import type { Item, Robot, RobotType } from './sim/types';
 import { sfx } from './ui/audio';
 
-export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train'; id: string } | null;
-export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'road' | 'bridge' | 'rail';
+export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp'; id: string } | null;
+export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'shelter' | 'road' | 'bridge' | 'rail';
 export type Tab = 'orders' | 'fleet' | 'routine' | 'build' | 'log';
 
 export interface Draft {
@@ -59,6 +60,8 @@ class Game {
   stroke: Stroke | null = null;
   strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number } | null = null;
   railInfo: RailPlan | null = null;
+  /** hours ahead that the map shows timefall for */
+  forecast = 0;
   /** stretch of lane picked for paving, up to the cursor */
   roadPick: { lane: string; ia: number; ib: number; plan: ReturnType<typeof planPave> } | null = null;
   bridgePick: Part | null = null;
@@ -224,10 +227,10 @@ class Game {
       const m = (w.pts.length >> 2) * 2;
       return { x: w.pts[m], y: w.pts[m + 1] };
     }
-    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? null;
+    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? s.s.wild.camps.find((c) => c.id === id) ?? null;
   }
   kindOf(id: string): NonNullable<Sel>['kind'] {
-    return id[0] === 'p' ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : 'struct';
+    return id[0] === 'p' ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : id[0] === 'm' ? 'camp' : 'struct';
   }
 
   // Dispatching ---------------------------------------------------------------------------------
@@ -376,6 +379,15 @@ class Game {
   }
   private field(from: Pt) {
     return new RouteField(this.sim, from, this.cost(), this.tool === 'rail' ? railBed(this.sim.terrain) : undefined);
+  }
+  /** Points the open line at a base, for when a panel or the edge of the screen is in the way. */
+  railTo(id: string) {
+    const p = this.sim.place(id)!;
+    if (!this.stroke) this.clickAt(p.x, p.y);
+    else {
+      this.aimAt(p.x, p.y);
+      this.clickAt(p.x, p.y);
+    }
   }
   /** Picks a building tool, or puts it down when it is already in hand. */
   useTool(t: Tool) {
@@ -693,16 +705,17 @@ class Game {
       sfx('place');
       this.cancelTool();
       this.sel = { kind: 'struct', id: b.id };
-      return this.say('Bridge site marked. Haul the materials to the bank', 'good');
+      return offLane(this.sim, b) ? this.say('Bridge site marked, but no lane reaches it. Lay one to the marked bank') : this.say('Bridge site marked. Haul the materials to the bank', 'good');
     }
-    if (this.tool !== 'generator') return;
+    if (this.tool !== 'generator' && this.tool !== 'shelter') return;
     const at = this.siteSpot(x, y);
-    const err = buildAt(this.sim, 'generator', at.x, at.y);
+    const err = buildAt(this.sim, this.tool, at.x, at.y);
     if (err) return this.say(err, 'bad');
     sfx('place');
     const st = this.sim.s.structs[this.sim.s.structs.length - 1];
     this.cancelTool();
     this.sel = { kind: 'struct', id: st.id };
+    if (railSide(this.sim, st)) return this.say('Site marked beside the track. Its crews bring the materials from the bases at either end', 'good');
     this.say(at.lane ? 'Site marked. Now haul the materials to it' : 'Site marked away from any lane. It needs a lane of its own before you can supply it', 'good');
   }
 }

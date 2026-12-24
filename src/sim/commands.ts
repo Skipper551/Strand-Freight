@@ -149,11 +149,11 @@ export function assemble(sim: Sim, place: string, type: RobotType, group: string
   return '';
 }
 
-export function buildAt(sim: Sim, kind: 'generator', x: number, y: number): string {
+export function buildAt(sim: Sim, kind: 'generator' | 'shelter', x: number, y: number): string {
   if (!inMap(x, y)) return 'Outside the scanned region';
   const c = Math.floor(y) * 480 + Math.floor(x);
   if (sim.terrain.ground[c] >= Ground.Shallow) return 'Cannot build in a river';
-  if (sim.s.structs.some((s) => s.kind === kind && Math.hypot(s.x - x, s.y - y) < 5)) return 'Too close to another generator';
+  if (sim.s.structs.some((s) => s.kind === kind && Math.hypot(s.x - x, s.y - y) < 5)) return `Too close to another ${kind}`;
   const near = sim.s.places.find((p) => Math.hypot(p.x - x, p.y - y) < 3);
   if (near) return `Too close to ${near.name}`;
   placeStruct(sim, kind, x, y);
