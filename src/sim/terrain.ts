@@ -43,7 +43,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /** Bilinear height, for smooth grades along a lane. Cell centres sit at +0.5. */
-export function heightAt(t: Terrain, x: number, y: number): number {
+export function heightAt(t: { h: Float32Array }, x: number, y: number): number {
   const fx = Math.min(W - 1.001, Math.max(0, x - 0.5));
   const fy = Math.min(H - 1.001, Math.max(0, y - 0.5));
   const ix = Math.floor(fx);

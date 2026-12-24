@@ -19,6 +19,7 @@ export const dur = (m: number) => {
 };
 export const clock = (m: number) =>
   `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+export const many = (n: number, one: string, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 export const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.floor(n)));
 
 export function Chip({ g, q, children }: { g: GoodId; q?: number; children?: ComponentChildren }) {

@@ -6,7 +6,7 @@ import type { Item, Order, Place } from './types';
 
 const def = (p: Place) => PLACE_DEFS.find((d) => d.key === p.key)!;
 const WEIGHT: Partial<Record<GoodId, number>> = { provisions: 3, medicine: 2 };
-export const MAX_SIZE = { city: 5, settlement: 4 };
+export const MAX_SIZE = { city: 5, settlement: 4, dc: 1 };
 /** Share of every need a place covers by scraping along on its own. */
 const SCROUNGE = 0.35;
 
@@ -138,6 +138,20 @@ function postOrders(sim: Sim) {
 
 /** A crate or so short of the asking still closes an order. */
 const filledUp = (o: Order) => o.qty - o.done <= Math.floor(o.qty * 0.2);
+
+/** Trust a delivery would earn if it arrived now, in good shape. */
+export function trustGain(sim: Sim, p: Place, items: Item[]): number {
+  let t = p.trust;
+  for (const it of items) {
+    const wanted = Math.max(0, sim.target(p, it.good) * 1.1 - (p.stock[it.good] ?? 0));
+    const o = sim.s.orders.find((q) => q.node === p.id && q.good === it.good);
+    const on = o ? Math.min(it.qty, o.qty - o.done) : 0;
+    const ref = (p.kind === 'city' ? 14 : 7) * Math.sqrt(p.size);
+    const useful = on + 0.35 * Math.min(it.qty - on, Math.max(0, wanted - on));
+    t = Math.min(100, t + 5 * Math.min(1.6, useful / ref) * Math.max(0, 1.05 - t / 100) * (o?.late ? 0.35 : 1));
+  }
+  return t - p.trust;
+}
 
 /** Hands goods over to a place and settles orders and reputation. */
 export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, carrier: string) {

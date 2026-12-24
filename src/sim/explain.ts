@@ -1,4 +1,4 @@
-import { cellInfo } from './graph';
+import { cellInfo, findPath } from './graph';
 import { laneGeo, type LaneGeo } from './lanes';
 import { blockReason, steepness, stepCost } from './move';
 import { batteryCap, ROBOT_TYPES, ROBOTS, type Kit } from './robotTypes';
@@ -115,4 +115,37 @@ export function laneAccess(sim: Sim, line: Pick<Lane, 'pts' | 'step'>): Record<R
     out[t] = s.blocks[0]?.why ?? '';
   }
   return out;
+}
+
+/** Which lanes a trip would need, ignoring closures and battery. */
+function joined(sim: Sim, a: string, b: string, closedToo: boolean): string[] | null {
+  const g = sim.graph();
+  const from = new Map<string, { v: string; lane: string } | null>([[a, null]]);
+  const q = [a];
+  while (q.length) {
+    const v = q.shift()!;
+    if (v === b) {
+      const out: string[] = [];
+      for (let p = from.get(v); p; p = from.get(p.v)) out.push(p.lane);
+      return out;
+    }
+    for (const [id, stops] of g.stops) {
+      if (!stops.some((s) => s.v === v) || (!closedToo && sim.lane(id)?.closed)) continue;
+      for (const s of stops) if (!from.has(s.v)) from.set(s.v, { v, lane: id }), q.push(s.v);
+    }
+  }
+  return null;
+}
+/** Says in plain words why a robot has no way between two places. */
+export function whyNoRoute(sim: Sim, kit: Kit, a: string, b: string): string {
+  const na = sim.nameOf(a);
+  const nb = sim.nameOf(b);
+  if (!joined(sim, a, b, false)) {
+    const all = joined(sim, a, b, true);
+    if (!all) return `No lane joins ${na} and ${nb}`;
+    const shut = all.map((id) => sim.lane(id)!).find((l) => l.closed);
+    return `The lane ${shut?.name ?? ''} is closed, and there is no other way`;
+  }
+  if (findPath(sim, kit, { at: a }, b, 1e6, 0.6, { ignoreBattery: true })) return `Out of battery range from ${na} to ${nb}. A generator beside the lane would fix it`;
+  return `A ${ROBOTS[kit.type].name} cannot cross the ground between ${na} and ${nb}`;
 }

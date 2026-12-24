@@ -34,6 +34,9 @@ export function serialize(sim: Sim): string {
 export function deserialize(text: string): Sim {
   const d = JSON.parse(text) as { v: number; s: State; trail: string };
   if (d.v !== SAVE_VERSION) throw new Error('Save is from another version');
+  // Saves from before trains.
+  d.s.rails ??= [];
+  d.s.trains ??= [];
   const sim = new Sim(d.s);
   unpackTrail(d.trail, sim.trail);
   sim.trailVersion++;

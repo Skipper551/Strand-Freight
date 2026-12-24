@@ -18,6 +18,13 @@ export function coach(): { text: string; tone?: 'goal' } | null {
     if (d) return { text: `Click ${g.sim.nameOf(d.dst)} and the route finds its own way. Click points before it to steer` };
     return { text: 'Click waypoints to steer the route, then a place or lane to finish' };
   }
+  if (g.tool === 'rail') {
+    if (!g.stroke) return { text: 'Click a base to start the line from' };
+    if (g.finishing()) return { text: 'Click to mark out this line' };
+    return { text: 'Click another base. Waypoints on the way steer the track' };
+  }
+  if (g.tool === 'road') return { text: g.roadStart ? 'Click where the road should end' : g.roadPick ? 'Click where the road should start, or pave the whole lane from the panel' : 'Point at a lane to pave' };
+  if (g.tool === 'bridge') return { text: g.bridgePick ? 'Click to mark this crossing' : 'Point at a river' };
   if (g.tool === 'generator') return { text: 'Click a spot on or beside a lane. Robots inside the circle can recharge' };
   if (first) {
     if (g.draft) {
@@ -30,10 +37,12 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   if (g.draft) return null;
   const joined = s.places.filter((p) => p.joined).length;
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
-  if (!next) return null;
+  if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is in the Build tab', tone: 'goal' };
   const def = PLACE_DEFS.find((d) => d.key === next.key)!;
   if (joined === 2 && !s.standing.length && !g.soDraft) return { text: 'Standing orders are open. In the Standing tab, set one between Harrow and ' + s.places.find((p) => p.joined && p.key !== 'harrow')!.name };
   if (s.standing.length && !s.robots.some((r) => r.group)) return { text: 'No robot is in the group yet. In the Fleet tab, pick some and move them to it' };
   if (joined === 1 && next.trust > 6) return { text: `Keep supplying ${next.name}. At ${def.joinAt} trust it joins the network (now ${Math.floor(next.trust)})`, tone: 'goal' };
+  const cities = s.places.filter((p) => p.joined && p.kind === 'city').length;
+  if (cities > 1 && !s.rails.length) return { text: 'Two bases are on the network. Track between them is in the Build tab', tone: 'goal' };
   return { text: `Next: connect ${next.name}. Trust ${Math.floor(next.trust)} of ${def.joinAt}`, tone: 'goal' };
 }

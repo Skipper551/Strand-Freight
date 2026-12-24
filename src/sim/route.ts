@@ -39,7 +39,8 @@ export class RouteField {
   private keys: number[] = [];
   private vals: number[] = [];
 
-  constructor(private sim: Sim, from: Pt, private cost: StepCost) {
+  /** `land` is the surface grades are measured on: the ground itself, or a track bed. */
+  constructor(sim: Sim, from: Pt, private cost: StepCost, private land: { h: Float32Array } = sim.terrain) {
     this.from = { x: from.x, y: from.y };
     this.origin = cellAt(from.x, from.y);
     this.g[this.origin] = 0;
@@ -85,7 +86,7 @@ export class RouteField {
   /** Settles up to `count` cells, stopping early once `goal` is settled. */
   grow(count: number, goal = -1) {
     const { g, prev, fixed, cost } = this;
-    const h = this.sim.terrain.h;
+    const h = this.land.h;
     while (count > 0) {
       if (!this.keys.length) {
         this.done = true;
@@ -157,12 +158,12 @@ export class RouteField {
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     const n = Math.max(1, Math.ceil(len));
     const d = len / n;
-    let was = heightAt(this.sim.terrain, a.x, a.y);
+    let was = heightAt(this.land, a.x, a.y);
     let sum = 0;
     for (let k = 1; k <= n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const y = a.y + ((b.y - a.y) * k) / n;
-      const h = heightAt(this.sim.terrain, x, y);
+      const h = heightAt(this.land, x, y);
       sum += this.cost(cellAt(x, y), (h - was) / d, d);
       if (sum > limit) return false;
       was = h;
@@ -185,10 +186,10 @@ export function smoothRoute(sim: Sim, pts: Pt[], cost: StepCost): Pt[] {
 }
 
 /** One finished route through a list of points, or null when some stretch has no way through. */
-export function routeThrough(sim: Sim, ways: Pt[], cost: StepCost): Pt[] | null {
+export function routeThrough(sim: Sim, ways: Pt[], cost: StepCost, land?: { h: Float32Array }): Pt[] | null {
   const out: Pt[] = [ways[0]];
   for (let i = 1; i < ways.length; i++) {
-    const p = new RouteField(sim, ways[i - 1], cost).path(ways[i], true);
+    const p = new RouteField(sim, ways[i - 1], cost, land).path(ways[i], true);
     if (!p) return null;
     out.push(...p.slice(1));
   }

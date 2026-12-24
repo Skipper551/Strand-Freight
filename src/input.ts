@@ -15,6 +15,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     const s = game.sim;
     let best: Sel = null;
     let bd = 13 / z;
+    for (const t of s.s.trains) if (Math.hypot(t.x - m.x, t.y - m.y) < 13 / z && !t.at) return { kind: 'train', id: t.id };
     for (const r of s.s.robots) {
       if (r.at && r.state !== 'stranded') continue;
       const d = Math.hypot(r.x - m.x, r.y - m.y);
@@ -31,9 +32,19 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
         if (d < Math.max(bd, 0.55)) (bd = d), (best = { kind: 'lane', id: l.id });
       }
     }
+    if (best) return best;
+    for (const l of s.s.rails)
+      for (let i = 0; i < l.pts.length; i += 2) if (Math.hypot(l.pts[i] - m.x, l.pts[i + 1] - m.y) < Math.max(7 / z, 0.6)) return { kind: 'rail', id: l.id };
+    for (const q of s.s.structs)
+      if (q.pts) for (let i = 0; i < q.pts.length; i += 2) if (Math.hypot(q.pts[i] - m.x, q.pts[i + 1] - m.y) < Math.max(7 / z, 0.6)) return { kind: 'struct', id: q.id };
     return best;
   };
 
+  // Drop-downs keep the keyboard after use otherwise, and the speed keys stop working.
+  addEventListener('change', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.tagName === 'SELECT' || (t as HTMLInputElement).type === 'checkbox') t.blur();
+  });
   c.addEventListener('contextmenu', (e) => e.preventDefault());
   c.addEventListener('pointerdown', (e) => {
     wake();
@@ -62,6 +73,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
       py = e.clientY;
     } else if (game.screen === 'play') {
       if (game.stroke) game.aimAt(m.x, m.y);
+      else if (game.tool === 'road' || game.tool === 'bridge') game.toolMove(m.x, m.y);
       const h = game.tool === 'none' ? pick(e.clientX, e.clientY) : null;
       if (h?.id !== game.hover?.id) game.hover = h;
       c.style.cursor = game.tool === 'none' ? (h ? 'pointer' : 'grab') : 'crosshair';
@@ -71,7 +83,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     if (mode === 'pan' && moved <= 4 && e.button === 0 && game.screen === 'play') {
       const m = view.toMap(e.clientX, e.clientY);
       if (game.tool === 'none') game.select(pick(e.clientX, e.clientY));
-      else if (game.tool === 'draw' || game.tool === 'edit') game.clickAt(m.x, m.y);
+      else if (game.tool === 'draw' || game.tool === 'edit' || game.tool === 'rail') game.clickAt(m.x, m.y);
       else game.placeAt(m.x, m.y);
     }
     mode = 'none';

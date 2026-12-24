@@ -240,3 +240,11 @@ h1 { font-weight: 300; font-size: clamp(38px, 5.6vw, 76px); text-transform: uppe
 .modal { background: rgba(6, 9, 11, 0.72); }
 .sheet { background: rgba(13, 19, 22, 0.97); border-color: var(--line); border-top-color: var(--cool); }
 .sheet h2 { font-weight: 300; }
+
+.bot u { text-decoration: none; margin-right: 6px; font-size: 12px; }
+.stockrow em, .needs button em { white-space: nowrap; }
+.pick3.two { grid-template-columns: 1fr 1fr; }
+.ghost.train { color: var(--dim); } .ghost.train b { color: var(--text); font-weight: 500; margin-right: 6px; }
+.costs span { white-space: nowrap; }
+.right .costs { display: flex; color: var(--dim); margin: 6px 4px 8px; }
+.mix .note { flex-basis: 100%; margin: 2px 0 0; font-size: 14px; }

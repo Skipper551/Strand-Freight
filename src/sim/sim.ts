@@ -5,11 +5,12 @@ import { laneGeo, type LaneGeo } from './lanes';
 import { PLACE_DEFS } from './places';
 import { Rng } from './rng';
 import { generateTerrain, H, N, W, type Terrain } from './terrain';
-import type { Lane, LogEntry, Place, Robot, RobotType, State, Struct } from './types';
+import type { Lane, LogEntry, Place, RailLine, Robot, RobotType, State, Struct } from './types';
 import { economyTick, initialStock } from './economy';
 import { minuteRobots, stepRobot } from './robots';
 import { autoDispatch } from './dispatch';
 import { buildTick } from './build';
+import { feed, isOpen, isStation, minuteTrains, stepTrain } from './rail';
 import { ROBOTS, batteryCap } from './robotTypes';
 
 export { DAY, TICKS_PER_MIN };
@@ -46,6 +47,9 @@ export class Sim {
   private _nodes: Node[] | null = null;
   private _geo = new Map<string, LaneGeo>();
   private _lanes = new Map<string, Lane>();
+  private _feed = new Map<string, Uint8Array>();
+  /** stations with a working line, which keep deeper stocks */
+  hubs = new Set<string>();
 
   constructor(public s: State, terrain?: Terrain) {
     this.terrain = terrain ?? generateTerrain(s.seed);
@@ -72,6 +76,18 @@ export class Sim {
       if (l) this._lanes.set(id, l);
     }
     return l;
+  }
+  rail(id: string) {
+    return this.s.rails.find((l) => l.id === id);
+  }
+  train(id: string) {
+    return this.s.trains.find((t) => t.id === id);
+  }
+  /** Which samples of a line have power. */
+  railFeed(l: RailLine) {
+    let f = this._feed.get(l.id);
+    if (!f) this._feed.set(l.id, (f = feed(this, l.pts, true)));
+    return f;
   }
   geo(l: Lane) {
     let g = this._geo.get(l.id);
@@ -108,6 +124,9 @@ export class Sim {
           if (st.kind === 'bridge') this.bridge[c] = 1;
         }
     }
+    this._feed.clear();
+    this.hubs.clear();
+    for (const l of this.s.rails) if (isOpen(this, l)) for (const p of [l.a, l.b]) if (isStation(this.place(p)!)) this.hubs.add(p);
     this.version++;
   }
 
@@ -118,7 +137,7 @@ export class Sim {
       charge: p.kind === 'city' && p.joined ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
     }));
     for (const s of this.s.structs)
-      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: SITE_REACH, charge: 0, docks: 2, kind: 'site' });
+      if (s.state === 'supply') out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: s.kind === 'rail' ? 7 : SITE_REACH, charge: 0, docks: s.kind === 'rail' ? 4 : 2, kind: 'site' });
     return (this._nodes = out);
   }
   node(id: string) {
@@ -138,7 +157,7 @@ export class Sim {
     return this.s.robots.find((r) => r.id === id);
   }
   nameOf(id: string) {
-    return this.place(id)?.name ?? this.struct(id)?.name ?? 'a removed site';
+    return this.place(id)?.name ?? this.struct(id)?.name ?? this.rail(id)?.name ?? 'a removed site';
   }
 
   /** Rain intensity 0..1 over a cell. Filled in by the weather system. */
@@ -176,6 +195,13 @@ export class Sim {
         for (const i of r.job.phase === 'toSrc' ? r.job.items : r.cargo) add(this.incoming, r.job.dst, i.good, i.qty);
       }
     }
+    for (const t of this.s.trains) {
+      const l = this.rail(t.line);
+      if (!l || !t.cargo.length) continue;
+      // Goods still being unloaded belong to the station it stands at.
+      const to = t.at ? (t.timer > 0 ? t.at : t.at === l.a ? l.b : l.a) : t.dir > 0 ? l.b : l.a;
+      for (const i of t.cargo) add(this.incoming, to, i.good, i.qty);
+    }
   }
   due(node: string, g: GoodId) {
     return this.incoming.get(node)?.[g] ?? 0;
@@ -187,7 +213,7 @@ export class Sim {
   /** Crates a place aims to keep of something it uses. */
   target(p: Place, g: GoodId) {
     const def = PLACE_DEFS.find((d) => d.key === p.key)!;
-    return Math.max(4, (def.uses[g] ?? 0) * p.size * 2);
+    return Math.max(4, (def.uses[g] ?? 0) * p.size * (this.hubs.has(p.id) ? 3 : 2));
   }
   /** Crates still wanted at a node, counting what is on the way. */
   want(node: string, g: GoodId): number {
@@ -237,9 +263,11 @@ export class Sim {
     const s = this.s;
     s.tick++;
     for (const r of s.robots) stepRobot(this, r);
+    for (const t of s.trains) stepTrain(this, t);
     if (s.tick % TICKS_PER_MIN === 0) {
       const m = s.tick / TICKS_PER_MIN;
       minuteRobots(this);
+      if (s.trains.length) minuteTrains(this);
       if (m % 5 === 0) {
         this.recount();
         autoDispatch(this);
@@ -292,7 +320,7 @@ export function newGame(seed: number): Sim {
   }));
   const s: State = {
     v: 1, seed, tick: 8 * 60 * TICKS_PER_MIN, rng: seed ^ 0x9e3779b9, nextId: 1, places, structs: [], lanes: [], robots: [],
-    orders: [], groups: [], standing: [], log: [],
+    orders: [], groups: [], standing: [], rails: [], trains: [], log: [],
     stats: { delivered: 0, lost: 0, kgkm: 0, late: 0, onTime: 0, falls: 0, days: [] }, milestones: {},
   };
   const sim = new Sim(s, terrain);

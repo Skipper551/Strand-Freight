@@ -5,8 +5,9 @@ import { GOOD_IDS, GOODS, type GoodId } from '../sim/goods';
 import { batteryCap, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
 import { canAfford } from '../sim/sim';
 import type { Group, Place, Robot, RobotType, Standing } from '../sim/types';
+import { STALLED } from '../sim/alerts';
 import { sfx } from './audio';
-import { Bar, dur, num } from './bits';
+import { Bar, dur, many, num } from './bits';
 import { robotStatus } from './status';
 
 const poke = () => game.poke();
@@ -119,7 +120,7 @@ function StandingCard({ o }: { o: Standing }) {
         <span>{o.good ? `Only ${GOODS[o.good].name.toLowerCase()}` : 'Whatever is needed'}</span>
         <span>{num(o.moved)} moved</span>
       </span>
-      <span class={`f ${/range|reach/.test(o.note) ? 'warn' : ''}`}>{o.paused ? 'Paused' : at ? `${at} robots on it` : o.note || 'Starting'}</span>
+      <span class={`f ${STALLED.test(o.note) ? 'warn' : ''}`}>{o.paused ? 'Paused' : at && !STALLED.test(o.note) ? `${many(at, 'robot')} on it` : o.note || 'Starting'}</span>
       <span class="acts">
         <button title="Priority" onClick={() => ((o.priority = ((o.priority % 3) + 1) as 1 | 2 | 3), poke())}>
           {PRI[o.priority]}
@@ -300,12 +301,32 @@ export function Fleet() {
       ))}
       {!list.length && <p class="empty">No robots match.</p>}
       <h4>Assemble at a base</h4>
+      {standingOpen(s) && s.s.groups.length > 0 && (
+        <label class="fld">
+          New robots join
+          <select value={yardGroup() ?? ''} onChange={(e) => ((g.yardGroup = (e.target as HTMLSelectElement).value || null), poke())}>
+            {s.s.groups.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.name}
+              </option>
+            ))}
+            <option value="">No group, by hand only</option>
+          </select>
+        </label>
+      )}
       {s.bases().map((b) => (
         <Yard key={b.id} p={b} />
       ))}
     </>
   );
 }
+
+/** Group new robots go to: the one chosen, or else the first. */
+const yardGroup = () => {
+  const gs = game.sim.s.groups;
+  if (game.yardGroup === null || !gs.length) return null;
+  return gs.find((q) => q.id === game.yardGroup)?.id ?? gs[0].id;
+};
 
 function RobotLine({ r }: { r: Robot }) {
   const g = game;
@@ -319,7 +340,10 @@ function RobotLine({ r }: { r: Robot }) {
       <button onClick={() => g.select({ kind: 'robot', id: r.id }, true)}>
         <b>{r.name}</b>
         <Bar v={r.battery / batteryCap(r)} />
-        <span class={st.tone}>{st.text}</span>
+        <span class={st.tone} title={q ? `${st.text}. Group: ${q.name}` : st.text}>
+          {q && <u style={{ color: q.color }}>{q.name}</u>}
+          {st.text}
+        </span>
       </button>
       {r.state === 'stranded' && !r.rescuer && (
         <button
@@ -365,7 +389,7 @@ function Yard({ p }: { p: Place }) {
                 key={t}
                 class={`card ${ok && !full ? '' : 'off'}`}
                 onClick={() => {
-                  const e = assemble(s, p.id, t);
+                  const e = assemble(s, p.id, t, yardGroup());
                   if (e) g.say(e, 'bad');
                   else {
                     sfx('place');

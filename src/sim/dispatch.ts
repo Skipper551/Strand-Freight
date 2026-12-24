@@ -2,6 +2,7 @@ import { CAUTION, findPath, toCharger, type PathResult } from './graph';
 import { GOOD_IDS, GOODS, kgOf, type GoodId } from './goods';
 import { giveJob, isFree, sendHome, startRescue } from './robots';
 import { batteryCap, payload, type Kit } from './robotTypes';
+import { whyNoRoute } from './explain';
 import type { Sim } from './sim';
 import type { Group, Item, Robot } from './types';
 
@@ -51,7 +52,7 @@ export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: It
     res.toSrc = findPath(sim, r, { at: r.at }, src, b, 0, { caution });
     if (!res.toSrc) {
       const any = findPath(sim, r, { at: r.at }, src, 1e6, 0, { ignoreBattery: true });
-      res.why = any ? `Not enough battery to reach ${nm(src)}. It needs a charger on the way` : `No route from ${nm(r.at)} to ${nm(src)}`;
+      res.why = any ? `Not enough battery to reach ${nm(src)}. It needs a charger on the way` : whyNoRoute(sim, r, r.at, src);
       return res;
     }
     b = res.toSrc.battery;
@@ -73,7 +74,7 @@ export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: It
       const any = findPath(sim, r, { at: src }, dst, 1e6, load, { ignoreBattery: true });
       res.why = any
         ? `Battery runs out before ${nm(dst)}. Build a generator on the way, or lighten the load`
-        : `No route from ${nm(src)} to ${nm(dst)} that this robot can cross`;
+        : whyNoRoute(sim, r, src, dst);
       return res;
     }
   } else res.ok = true;
@@ -158,6 +159,18 @@ export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | 
   return { items, urgency: kg ? us / kg : 0 };
 }
 
+/** Sites waiting for materials. A long road is supplied a few parts at a time, in order. */
+function openSites(sim: Sim) {
+  const seen = new Map<string, number>();
+  return sim.s.structs.filter((st) => {
+    if (st.state !== 'supply') return false;
+    if (!st.project) return true;
+    const n = seen.get(st.project) ?? 0;
+    seen.set(st.project, n + 1);
+    return n < 4;
+  });
+}
+
 const PRIO = { 1: 0.45, 2: 1, 3: 2.4 };
 
 /** Gives work to free robots that belong to a group. */
@@ -223,16 +236,15 @@ function assign(sim: Sim, r: Robot, g: Group) {
     o.note = res.includes('ok')
       ? ''
       : res.includes('range')
-        ? 'Out of battery range, or no route this group can cross'
+        ? whyNoRoute(sim, r, o.a, o.b)
         : res.includes('unreachable')
-          ? 'Cannot reach the pickup'
+          ? whyNoRoute(sim, r, r.at!, o.a)
           : res.includes('small')
             ? 'Waiting for a load worth sending'
             : 'Both ends are stocked, or the source has nothing to spare';
   }
   if (g.build)
-    for (const st of s.structs) {
-      if (st.state !== 'supply') continue;
+    for (const st of openSites(sim)) {
       for (const p of s.places) if (p.joined) consider(p.id, st.id, null, 1.6, 1);
     }
   cands.sort((p, q) => q.score - p.score);

@@ -8,6 +8,7 @@ import type { Sim } from './sim';
 import { Ground } from './terrain';
 import type { Job, Leg, Robot } from './types';
 import { cautionOf } from './dispatch';
+import { whyNoRoute } from './explain';
 
 const DT = 1 / TICKS_PER_MIN;
 
@@ -373,7 +374,7 @@ export function resume(sim: Sim, r: Robot): boolean {
       strand(sim, r, `Battery too low to leave ${sim.nameOf(r.at)}`);
     } else if (r.at) {
       r.state = 'idle';
-      r.wait = `No open route to ${sim.nameOf(goal)}`;
+      r.wait = whyNoRoute(sim, r, r.at, goal);
     } else if (r.state === 'move' && r.legs.length) {
       // Keep going to the end of this stretch and look again there.
       return false;
@@ -494,7 +495,7 @@ function finishRescue(sim: Sim, r: Robot) {
     sim.log('good', `${r.name} got ${t.name} going again`, { ref: t.id });
     revive(sim, t);
   }
-  if (!sendHome(sim, r) && !r.at) strand(sim, r, 'No way back to a base');
+  if (!sendHome(sim, r) && !r.at) strand(sim, r, 'Not enough battery left to get back to a base');
 }
 
 /** Puts a recovered robot back to work from where it stands. */

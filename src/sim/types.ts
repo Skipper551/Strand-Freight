@@ -21,7 +21,7 @@ export interface Place {
   id: string;
   key: string;
   name: string;
-  kind: 'city' | 'settlement';
+  kind: 'city' | 'settlement' | 'dc';
   x: number;
   y: number;
   size: number;
@@ -62,7 +62,53 @@ export interface Struct {
   /** groups the segments of one long build */
   project?: string;
   born: number;
+  /** why the crew has stopped */
   halted?: string;
+  /** track depot: its line, and which end */
+  rail?: string;
+  side?: 0 | 1;
+}
+
+/** Track between two stations. */
+export interface RailLine {
+  id: string;
+  name: string;
+  a: string;
+  b: string;
+  pts: number[];
+  step: number;
+  /** building sites at each end */
+  depots: string[];
+  /** condition of each stretch, 0..100 */
+  cond: number[];
+}
+
+export interface Train {
+  id: string;
+  name: string;
+  line: string;
+  state: 'assembly' | 'dock' | 'run';
+  timer: number;
+  /** station it stands at */
+  at: string | null;
+  dir: 1 | -1;
+  /** position along the line, in samples */
+  s: number;
+  v: number;
+  cargo: Item[];
+  quality: number;
+  /** leaves when full, or by the clock */
+  rule: 'full' | 'timed';
+  /** hours between departures */
+  every: number;
+  nextAt: number;
+  since: number;
+  wait: string;
+  moved: number;
+  x: number;
+  y: number;
+  px?: number;
+  py?: number;
 }
 
 export interface Lane {
@@ -214,6 +260,8 @@ export interface State {
   orders: Order[];
   groups: Group[];
   standing: Standing[];
+  rails: RailLine[];
+  trains: Train[];
   log: LogEntry[];
   stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[] };
   milestones: Record<string, number>;

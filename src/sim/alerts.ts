@@ -13,6 +13,9 @@ export interface Alert {
   ref?: string;
 }
 
+/** Notes on a standing order that mean it cannot run at all. */
+export const STALLED = /range|closed|cannot cross|No lane joins/;
+
 /** Things worth the player's attention right now, worst first, each with a cause. */
 export function alerts(sim: Sim): Alert[] {
   const s = sim.s;
@@ -63,10 +66,10 @@ export function alerts(sim: Sim): Alert[] {
   }
 
   for (const o of s.standing) {
-    if (o.paused || !/range|reach/.test(o.note)) continue;
+    if (o.paused || !STALLED.test(o.note)) continue;
     out.push({ key: `so${o.id}`, tone: 'warn', text: `${sim.nameOf(o.a)} to ${sim.nameOf(o.b)} is stalled`, fix: o.note, ref: o.b });
   }
-  const lost = s.robots.filter((r) => r.state === 'idle' && r.job && r.wait.startsWith('No open route'));
+  const lost = s.robots.filter((r) => r.state === 'idle' && r.job && STALLED.test(r.wait));
   if (lost.length) out.push({ key: 'nr', tone: 'bad', text: `${lost.length === 1 ? `${lost[0].name} has` : `${lost.length} robots have`} no way through`, fix: lost[0].wait, ref: lost[0].id });
 
   const idle = s.robots.filter((r) => r.at && !r.job && r.state === 'idle').length;

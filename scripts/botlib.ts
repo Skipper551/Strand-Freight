@@ -1,7 +1,9 @@
 // Headless players. They use the same commands and the same router as the interface.
 import { addGroup, addLane, addStanding, assemble, buildAt, knows, sendHaul, setGroup, snapTo } from '../src/sim/commands';
 import { pack, planTrip } from '../src/sim/dispatch';
-import { STRUCTS } from '../src/sim/build';
+import { pave, planPave, STRUCTS } from '../src/sim/build';
+import { addRail, buildTrain, feed, isOpen, railBed, railCost } from '../src/sim/rail';
+import { resample } from '../src/sim/lanes';
 import { batteryCap } from '../src/sim/robotTypes';
 import { robotCost, routeThrough } from '../src/sim/route';
 import { findPath } from '../src/sim/graph';
@@ -34,9 +36,39 @@ export function powerLane(sim: Sim, lane: Lane, gap: number) {
   }
 }
 
+/** Lays track between two bases, with generators beside it wherever it would be dark. */
+export function layRail(sim: Sim, a: Place, b: Place) {
+  const p = routeThrough(sim, [a, b], railCost(sim), railBed(sim.terrain));
+  if (!p) return `no line to ${b.name}`;
+  const l = addRail(sim, resample(p, 2).pts.reduce<{ x: number; y: number }[]>((o, v, i, s) => (i % 2 ? o : (o.push({ x: v, y: s[i + 1] }), o)), []), a.id, b.id);
+  if (typeof l === 'string') return l;
+  return l;
+}
+/** Marks a generator at the middle of each dark stretch, reached by a spur lane. */
+export function powerRail(sim: Sim, l: { pts: number[] }) {
+  const lit = feed(sim, l.pts, true);
+  let from = -1;
+  for (let i = 0; i <= lit.length; i++) {
+    const dark = i < lit.length && !lit[i];
+    if (dark && from < 0) from = i;
+    if (!dark && from >= 0) {
+      for (let k = from + 34; k < i + 30; k += 66) {
+        const j = Math.min(i - 1, k);
+        const x = l.pts[2 * j];
+        const y = l.pts[2 * j + 1];
+        const near = sim.s.lanes.filter((q) => !q.retired).flatMap((q) => q.pts.flatMap((v, n) => (n % 2 ? [] : [{ x: v, y: q.pts[n + 1] }]))).reduce((m, q) => (Math.hypot(q.x - x, q.y - y) < Math.hypot(m.x - x, m.y - y) ? q : m));
+        if (!buildAt(sim, 'generator', x, y) && Math.hypot(near.x - x, near.y - y) > 3) drawLane(sim, near, { x, y });
+      }
+      from = -1;
+    }
+  }
+}
+
 /** A competent player: links places outward, builds power, adds robots and leaves standing orders. */
 export class Builder {
   linked = new Set<string>(['p0']);
+  lit = new Set<string>();
+  build = true;
   group = '';
   log: string[] = [];
   constructor(public sim: Sim, public verbose = false) {}
@@ -90,6 +122,30 @@ export class Builder {
         }
       }
     }
+    // Pave what is linked once ceramics pile up, one lane at a time.
+    const kiln = s.places.find((p) => p.key === 'kiln')!;
+    if (this.build && kiln.joined && (kiln.stock.ceramics ?? 0) > 60 && !s.structs.some((q) => q.kind === 'road' && q.state !== 'done')) {
+      const l = s.lanes.filter((q) => !q.retired).map((q) => ({ q, plan: planPave(sim, q, 0, q.pts.length / 2 - 1) })).filter((q) => q.plan.parts.length).sort((a, b) => a.plan.km - b.plan.km)[0];
+      if (l && !pave(sim, l.q.id, 0, l.q.pts.length / 2 - 1)) this.say(`paving ${l.q.name}, ${l.plan.km.toFixed(1)} km`);
+    }
+    const base = sim.bases();
+    if (this.build && base.length > 1 && !s.rails.some((r) => !isOpen(sim, r))) {
+      for (const b of base.slice(1)) {
+        if (s.rails.some((r) => r.a === b.id || r.b === b.id)) continue;
+        const l = layRail(sim, base[0], b);
+        this.say(typeof l === 'string' ? l : `laying track to ${b.name}, ${(l.pts.length / 20).toFixed(1)} km`);
+        break;
+      }
+    }
+    for (const r of s.rails) {
+      if (!isOpen(sim, r)) continue;
+      if (!this.lit.has(r.id)) {
+        this.lit.add(r.id);
+        powerRail(sim, r);
+        this.say(`track open: ${r.name}`);
+      }
+      if (s.trains.filter((t) => t.line === r.id).length < 2 && !buildTrain(sim, r.id, r.a)) this.say(`train on ${r.name}`);
+    }
     const mix: RobotType[] = ['light', 'heavy', 'light', 'heavy', 'heavy'];
     if (s.robots.length < sim.fleetCap()) {
       const t = mix[s.robots.length % mix.length];
@@ -120,7 +176,8 @@ export function summary(sim: Sim) {
   const st = (id: string) => s.robots.filter((r) => r.state === id).length;
   return {
     day: +(sim.min / 1440).toFixed(1), joined: s.places.filter((p) => p.joined).length, robots: s.robots.length, cap: sim.fleetCap(),
-    delivered: s.stats.delivered, lost: s.stats.lost, falls: s.stats.falls, stranded: st('stranded'), idle: st('idle'),
+    roads: s.structs.filter((q) => q.kind === 'road' && q.state === 'done').length, rails: s.rails.map((r) => sim.s.structs.filter((q) => q.rail === r.id).map((q) => Math.round(q.progress * 100)).join('/')).join(' '),
+    trains: s.trains.map((t) => t.moved).join(' '), delivered: s.stats.delivered, lost: s.stats.lost, falls: s.stats.falls, stranded: st('stranded'), idle: st('idle'),
     size: s.places.map((p) => p.size.toFixed(1)).join(' '), sat: s.places.map((p) => Math.round(p.sat * 100)).join(' '), trust: s.places.map((p) => Math.round(p.trust)).join(' '),
   };
 }

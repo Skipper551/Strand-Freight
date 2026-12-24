@@ -1,9 +1,10 @@
 import { game } from '../game';
 import { GEN_RADIUS } from '../sim/graph';
-import { GOODS } from '../sim/goods';
+import { GOODS, kgOf } from '../sim/goods';
+import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
 import { H, W } from '../sim/terrain';
-import type { Lane, Place, Robot, Struct } from '../sim/types';
+import type { Lane, Place, RailLine, Robot, Struct } from '../sim/types';
 import { TerrainGL } from './terrainGL';
 
 export const C = {
@@ -120,11 +121,15 @@ export class View {
     x.lineCap = 'round';
     x.lineJoin = 'round';
     if (this.powerFade > 0) this.power();
+    for (const l of sim.s.rails) this.rail(l);
+    for (const s of sim.s.structs) if (s.pts) this.works(s);
     for (const l of sim.s.lanes) this.lane(l);
+    this.paving();
     if (g.plan?.toDst && g.draft) this.route(g.plan);
     this.selectedRoute();
-    for (const s of sim.s.structs) this.struct(s);
+    for (const s of sim.s.structs) if ((!s.pts && s.kind !== 'rail') || s.state !== 'done') this.struct(s);
     for (const p of sim.s.places) this.place(p);
+    this.trains(alpha);
     this.robots(alpha);
     this.stroke();
     this.toolGhost();
@@ -196,6 +201,190 @@ export class View {
     } else x.strokeStyle = C.netDim + (sel || hov ? '1)' : '.72)');
     x.stroke();
     x.setLineDash([]);
+  }
+
+  /** Roads and bridges, finished or marked out. */
+  works(s: Struct) {
+    const x = this.x;
+    const z = game.cam.z;
+    const sel = game.sel?.id === s.id || game.hover?.id === s.id;
+    this.path(s.pts!);
+    if (s.state !== 'done') {
+      x.strokeStyle = C.coolDim + (sel ? '.85)' : '.5)');
+      x.lineWidth = Math.max(3, Math.min(10, z * 0.5));
+      x.setLineDash([2, 5]);
+      x.lineCap = 'butt';
+      x.stroke();
+      x.setLineDash([]);
+      x.lineCap = 'round';
+      return;
+    }
+    const w = Math.max(2.4, Math.min(12, z * 0.55));
+    const fine = s.cond > 60 ? 1 : 0.55;
+    if (s.kind === 'bridge') {
+      x.lineCap = 'butt';
+      x.strokeStyle = 'rgba(9,12,15,.8)';
+      x.lineWidth = w + 5;
+      x.stroke();
+      x.strokeStyle = `rgba(214,222,226,${0.9 * fine})`;
+      x.lineWidth = w + 2.5;
+      x.stroke();
+      x.strokeStyle = '#30383d';
+      x.lineWidth = w;
+      x.stroke();
+      x.lineCap = 'round';
+    } else {
+      x.strokeStyle = `rgba(190,200,205,${0.42 * fine})`;
+      x.lineWidth = w + 2;
+      x.stroke();
+      x.strokeStyle = 'rgba(38,44,48,.96)';
+      x.lineWidth = w;
+      x.stroke();
+    }
+    if (sel) {
+      x.strokeStyle = C.coolDim + '.35)';
+      x.lineWidth = w + 7;
+      x.stroke();
+    }
+  }
+
+  /** Track: two rails and sleepers up close, a ladder line from afar. */
+  rail(l: RailLine) {
+    const x = this.x;
+    const z = game.cam.z;
+    const sel = game.sel?.id === l.id || game.hover?.id === l.id;
+    const n = l.pts.length / 2;
+    const [a, b] = laid(game.sim, l);
+    const draw = (from: number, to: number) => {
+      if (to - from < 1) return;
+      const g = Math.max(1.8, Math.min(5, z * 0.2));
+      this.path(l.pts, from, to);
+      x.lineCap = 'butt';
+      x.strokeStyle = 'rgba(9,12,15,.75)';
+      x.lineWidth = g * 2 + 3;
+      x.stroke();
+      x.strokeStyle = 'rgba(150,160,166,.75)';
+      x.lineWidth = g * 2 + 1;
+      x.setLineDash([Math.max(1, z * 0.08), Math.max(3.5, z * 0.28)]);
+      x.stroke();
+      x.setLineDash([]);
+      x.strokeStyle = sel ? '#fff' : '#d5dee2';
+      x.lineWidth = g + 1.6;
+      x.stroke();
+      x.strokeStyle = '#1a2024';
+      x.lineWidth = g;
+      x.stroke();
+      x.lineCap = 'round';
+    };
+    draw(0, a);
+    draw(n - 1 - b, n - 1);
+    if (a + b < n - 1) {
+      this.path(l.pts, a, n - 1 - b);
+      x.strokeStyle = `rgba(213,222,226,${sel ? 0.9 : 0.55})`;
+      x.lineWidth = 1.6;
+      x.setLineDash([1.5, 6]);
+      x.stroke();
+      x.setLineDash([]);
+    }
+    // Dark and broken stretches, marked where they matter.
+    const lit = game.sim.railFeed(l);
+    if (sel || game.tab === 'build' || game.tool === 'generator') {
+      let from = -1;
+      for (let i = 0; i <= n; i++) {
+        const dark = i < n && !lit[i];
+        if (dark && from < 0) from = i;
+        if (!dark && from >= 0) {
+          this.path(l.pts, from, i - 1);
+          x.strokeStyle = 'rgba(238,116,97,.5)';
+          x.lineWidth = 9;
+          x.stroke();
+          from = -1;
+        }
+      }
+    }
+    l.cond.forEach((c, i) => {
+      if (c > 45) return;
+      this.path(l.pts, i * SECTION, Math.min(n - 1, (i + 1) * SECTION));
+      x.strokeStyle = c <= 5 ? 'rgba(238,116,97,.9)' : 'rgba(233,200,116,.6)';
+      x.lineWidth = 4;
+      x.setLineDash([4, 5]);
+      x.stroke();
+      x.setLineDash([]);
+    });
+  }
+
+  trains(alpha: number) {
+    const x = this.x;
+    const z = game.cam.z;
+    for (const t of game.sim.s.trains) {
+      if (t.state === 'assembly') continue;
+      const l = game.sim.rail(t.line);
+      if (!l) continue;
+      const sel = game.sel?.id === t.id;
+      const f = game.speed ? alpha : 1;
+      const back = t.state === 'run' ? (t.dir * t.v * (1 - f)) / 10 : 0;
+      const n = l.pts.length / 2;
+      const cars = 5;
+      const gap = Math.max(0.42, 6.5 / z);
+      const at = (s: number) => {
+        s = Math.min(n - 1.001, Math.max(0, s));
+        const i = Math.floor(s);
+        const k = s - i;
+        return [this.sx(l.pts[2 * i] + (l.pts[2 * i + 2] - l.pts[2 * i]) * k), this.sy(l.pts[2 * i + 1] + (l.pts[2 * i + 3] - l.pts[2 * i + 1]) * k), Math.atan2(l.pts[2 * i + 3] - l.pts[2 * i + 1], l.pts[2 * i + 2] - l.pts[2 * i])];
+      };
+      const head = t.s - back;
+      const w = Math.max(2.6, Math.min(7, z * 0.3));
+      const full = kgOf(t.cargo) / TRAIN_KG;
+      for (let c = cars - 1; c >= 0; c--) {
+        const [px, py, a] = at(head - t.dir * c * gap);
+        if (px < -40 || py < -40 || px > this.w + 40 || py > this.h + 40) continue;
+        x.save();
+        x.translate(px, py);
+        x.rotate(a);
+        const len = gap * z * 0.86;
+        x.fillStyle = '#10161a';
+        x.strokeStyle = c === 0 ? '#fff' : '#d5dee2';
+        x.lineWidth = c === 0 ? 1.6 : 1.1;
+        x.fillRect(-len / 2, -w / 2, len, w);
+        x.strokeRect(-len / 2, -w / 2, len, w);
+        if (c > 0 && full > (c - 1) / (cars - 1)) {
+          const it = t.cargo[(c - 1) % Math.max(1, t.cargo.length)];
+          if (it) {
+            x.fillStyle = GOODS[it.good].color;
+            x.fillRect(-len / 2 + 1.4, -w / 2 + 1.4, len - 2.8, w - 2.8);
+          }
+        }
+        x.restore();
+      }
+      const [hx, hy] = at(head);
+      if (sel) {
+        x.beginPath();
+        x.arc(hx, hy, 15, 0, 7);
+        x.strokeStyle = '#fff';
+        x.lineWidth = 1.4;
+        x.stroke();
+      }
+      if (sel || (z > 5 && t.state === 'run')) this.label(t.name, hx, hy - 16, t.wait && t.state === 'run' ? C.warn : '#fff', 12, 500);
+    }
+  }
+
+  /** The stretch picked with the road tool, and the crossing under the bridge tool. */
+  paving() {
+    const g = game;
+    const x = this.x;
+    const show = (pts: number[], col: string) => {
+      this.path(pts);
+      x.strokeStyle = col;
+      x.lineWidth = Math.max(5, Math.min(13, g.cam.z * 0.6));
+      x.stroke();
+    };
+    if (g.tool === 'road' && g.roadPick) for (const p of g.roadPick.plan.parts) show(p.pts, p.kind === 'bridge' ? 'rgba(255,255,255,.75)' : C.coolDim + '.5)');
+    if (g.tool === 'bridge' && g.bridgePick) {
+      const p = g.bridgePick;
+      show(p.pts, 'rgba(255,255,255,.75)');
+      const need = (Object.keys(p.need) as (keyof typeof GOODS)[]).map((k) => `${p.need[k]} ${GOODS[k].name.toLowerCase()}`).join(', ');
+      this.label(`Bridge, ${Math.round((p.pts.length / 2 - 1) * 100)} m: ${need}`, this.sx(p.pts[0]), this.sy(p.pts[1]) - 16, '#fff', 13);
+    }
   }
 
   route(plan: NonNullable<typeof game.plan>) {
@@ -341,6 +530,12 @@ export class View {
     if (s.state !== 'done') x.setLineDash([3, 3]);
     x.stroke();
     x.setLineDash([]);
+    if (s.kind !== 'generator') {
+      x.fillStyle = '#b9ccd4';
+      if (s.kind === 'bridge') x.fillRect(px - r * 0.55, py - 1, r * 1.1, 2);
+      else if (s.kind === 'rail') for (const k of [-0.3, 0.3]) x.fillRect(px + r * k - 0.7, py - r * 0.5, 1.4, r);
+      else x.fillRect(px - 1.2, py - r * 0.5, 2.4, r);
+    }
     if (s.kind === 'generator') {
       x.beginPath();
       x.moveTo(px + r * 0.15, py - r * 0.65);
@@ -361,7 +556,7 @@ export class View {
       x.lineWidth = 2.4;
       x.stroke();
     }
-    if (game.cam.z > 7 || sel || hov) this.label(s.name, px, py + r + 16, C.dim, 12);
+    if ((game.cam.z > 7 && !s.pts && s.kind !== 'rail') || sel || hov) this.label(s.name, px, py + r + 16, C.dim, 12);
   }
 
   robots(alpha: number) {
@@ -509,7 +704,7 @@ export class View {
   stroke() {
     const s = game.stroke;
     const x = this.x;
-    if (game.tool !== 'draw' && game.tool !== 'edit') return;
+    if (game.tool !== 'draw' && game.tool !== 'edit' && game.tool !== 'rail') return;
     // Show where a line can start or should end.
     const d = game.draft;
     if (d && game.tool === 'draw') {
@@ -556,7 +751,7 @@ export class View {
       x.setLineDash([2, 7]);
       line([last, aim.to], 1.6, aim.state === null ? C.bad : 'rgba(255,241,216,.4)');
       x.setLineDash([]);
-      if (aim.state === null) this.label('No way through', this.sx(aim.to.x), this.sy(aim.to.y) - 14, C.bad, 13, 600);
+      if (aim.state === null) this.label(game.tool === 'rail' ? 'Too steep for track' : 'No way through', this.sx(aim.to.x), this.sy(aim.to.y) - 14, C.bad, 13, 600);
     }
     for (const w of [s.from, ...s.ways]) {
       x.beginPath();

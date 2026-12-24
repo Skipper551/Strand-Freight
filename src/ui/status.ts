@@ -12,6 +12,7 @@ export function robotStatus(r: Robot): { text: string; tone: string } {
     case 'unload':
       return { text: `Unloading at ${s.nameOf(r.at!)}`, tone: '' };
     case 'charge':
+      if (r.at && !r.job) return { text: `Ready, charging at ${s.nameOf(r.at)}`, tone: 'good' };
       return { text: r.at ? `Charging at ${s.nameOf(r.at)}` : 'Charging on the road', tone: '' };
     case 'repair':
       return { text: `In repair at ${s.nameOf(r.at!)}`, tone: '' };

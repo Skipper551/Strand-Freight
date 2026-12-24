@@ -1,3 +1,5 @@
+import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
+import { addRail, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
 import { addGroup, addLane, addStanding, buildAt, knows, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
 import { pack, planTrip, rankSources, type TripPlan } from './sim/dispatch';
 import { laneAccess, surveyLine, surveyLegs, type Survey } from './sim/explain';
@@ -13,8 +15,8 @@ import { H, W } from './sim/terrain';
 import type { Item, Robot, RobotType } from './sim/types';
 import { sfx } from './ui/audio';
 
-export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane'; id: string } | null;
-export type Tool = 'none' | 'draw' | 'edit' | 'generator';
+export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train'; id: string } | null;
+export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'road' | 'bridge' | 'rail';
 export type Tab = 'orders' | 'fleet' | 'routine' | 'build' | 'log';
 
 export interface Draft {
@@ -25,6 +27,8 @@ export interface Draft {
   qty: number;
   robot: string | null;
   order?: string;
+  /** a lane was laid while this was open */
+  laid?: boolean;
 }
 /** A lane being laid out: fixed waypoints, and the router's line between them. */
 export interface Stroke {
@@ -54,6 +58,12 @@ class Game {
   planSurvey: Survey | null = null;
   stroke: Stroke | null = null;
   strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number } | null = null;
+  railInfo: RailPlan | null = null;
+  /** stretch of lane picked for paving, up to the cursor */
+  roadPick: { lane: string; ia: number; ib: number; plan: ReturnType<typeof planPave> } | null = null;
+  bridgePick: Part | null = null;
+  /** group that newly assembled robots join */
+  yardGroup: string | null | undefined = undefined;
   /** lane being partly redrawn */
   editLane: string | null = null;
   laneType: RobotType = 'light';
@@ -209,10 +219,15 @@ class Game {
       const m = (l.pts.length >> 2) * 2;
       return { x: l.pts[m], y: l.pts[m + 1] };
     }
-    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? null;
+    const w = s.rail(id);
+    if (w) {
+      const m = (w.pts.length >> 2) * 2;
+      return { x: w.pts[m], y: w.pts[m + 1] };
+    }
+    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? null;
   }
   kindOf(id: string): NonNullable<Sel>['kind'] {
-    return id[0] === 'p' ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : 'struct';
+    return id[0] === 'p' ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : 'struct';
   }
 
   // Dispatching ---------------------------------------------------------------------------------
@@ -357,7 +372,23 @@ class Game {
     this.reroute();
   }
   private cost() {
-    return robotCost(this.sim, this.routeType());
+    return this.tool === 'rail' ? railCost(this.sim) : robotCost(this.sim, this.routeType());
+  }
+  private field(from: Pt) {
+    return new RouteField(this.sim, from, this.cost(), this.tool === 'rail' ? railBed(this.sim.terrain) : undefined);
+  }
+  /** Picks a building tool, or puts it down when it is already in hand. */
+  useTool(t: Tool) {
+    const on = this.tool === t && !this.draft;
+    this.draft = null;
+    this.plan = null;
+    this.sel = null;
+    this.cancelTool();
+    if (on) return;
+    if (t === 'draw') return this.beginDraw();
+    if (t === 'rail' && this.sim.s.places.filter(isStation).length < 2) return this.say('Track runs between two bases. Connect a second city first');
+    this.tool = t;
+    this.poke();
   }
   beginDraw() {
     this.tool = 'draw';
@@ -380,14 +411,22 @@ class Game {
     this.tool = 'none';
     this.stroke = null;
     this.strokeInfo = null;
+    this.railInfo = null;
+    this.roadPick = null;
+    this.roadStart = null;
+    this.bridgePick = null;
     this.editLane = null;
     this.poke();
   }
   private startAt(from: Snap) {
-    this.stroke = { from, ways: [], legs: [], field: new RouteField(this.sim, from, this.cost()), aim: null };
+    this.stroke = { from, ways: [], legs: [], field: this.field(from), aim: null };
   }
   private snap(x: number, y: number): Snap | null {
     const reach = Math.max(1.2, 14 / this.cam.z);
+    if (this.tool === 'rail') {
+      const p = this.sim.s.places.find((q) => isStation(q) && Math.hypot(q.x - x, q.y - y) < Math.max(4, 22 / this.cam.z));
+      return p ? { node: p.id, lane: null, x: p.x, y: p.y } : null;
+    }
     if (this.tool === 'edit') {
       const l = this.sim.lane(this.editLane!);
       if (!l) return null;
@@ -448,7 +487,7 @@ class Game {
     const s = this.stroke;
     if (!s) {
       const from = this.snap(x, y);
-      if (!from) return this.say(this.tool === 'edit' ? 'Start on the lane you are changing' : 'Start at a place, or on a lane you already have');
+      if (!from) return this.say(this.tool === 'rail' ? 'Start at a base that is on the network' : this.tool === 'edit' ? 'Start on the lane you are changing' : 'Start at a place, or on a lane you already have');
       this.startAt(from);
       sfx('pick');
       this.poke();
@@ -456,12 +495,13 @@ class Game {
     }
     const to = this.target(x, y);
     const leg = s.field.path(to, true);
+    if (!leg && this.tool === 'rail') return this.say('Too steep for track all the way round that point. Trains need gentle ground', 'bad');
     if (!leg) return this.say(`A ${ROBOTS[this.routeType()].name} has no way through to there. ${this.routeType() === 'wheeled' ? 'Try a legged robot, or another point' : 'Try another point'}`, 'bad');
     s.legs.push(leg);
     s.ways.push(to);
     s.aim = null;
     if (this.ends(to)) return this.finishLane();
-    s.field = new RouteField(this.sim, to, this.cost());
+    s.field = this.field(to);
     sfx('pick');
     this.measure();
     this.poke();
@@ -474,7 +514,7 @@ class Game {
       s.ways.pop();
       s.legs.pop();
       s.aim = null;
-      s.field = new RouteField(this.sim, s.ways[s.ways.length - 1] ?? s.from, this.cost());
+      s.field = this.field(s.ways[s.ways.length - 1] ?? s.from);
     }
     this.measure();
     this.poke();
@@ -494,7 +534,7 @@ class Game {
       }
       st.legs.push(leg);
       st.ways.push(w);
-      st.field = new RouteField(this.sim, w, this.cost());
+      st.field = this.field(w);
     }
     this.measure();
     this.poke();
@@ -503,11 +543,16 @@ class Game {
   measure() {
     const s = this.stroke;
     const raw = s ? [...s.legs, ...(s.aim?.path ? [s.aim.path] : [])].flat() : [];
+    this.railInfo = null;
     if (raw.length < 2) {
       this.strokeInfo = null;
       return;
     }
-    const line = resample(raw, 3);
+    const line = resample(raw, this.tool === 'rail' ? 2 : 3);
+    if (this.tool === 'rail') {
+      this.railInfo = planRail(this.sim, line);
+      return this.poke();
+    }
     const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
     const kit = r ?? { type: this.laneType, spare: false, cover: false };
     const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
@@ -518,6 +563,14 @@ class Game {
     const s = this.stroke!;
     const sim = this.sim;
     const end = s.ways[s.ways.length - 1];
+    if (this.tool === 'rail') {
+      const w = addRail(sim, s.legs.flat(), s.from.node!, end.node!);
+      this.cancelTool();
+      if (typeof w === 'string') return this.say(w, 'bad');
+      this.sel = { kind: 'rail', id: w.id };
+      sfx('lane');
+      return this.say('Line marked out. Haul the materials to the depot at each end and the crews lay track outward', 'good');
+    }
     const line = smoothRoute(sim, s.legs.flat(), this.cost());
     if (this.tool === 'edit') {
       const l = sim.lane(this.editLane!)!;
@@ -546,6 +599,7 @@ class Game {
     this.strokeInfo = null;
     this.tool = 'none';
     if (this.draft) {
+      this.draft.laid = true;
       this.replan();
       if (this.needsLane()) {
         this.beginDraw();
@@ -575,7 +629,72 @@ class Game {
     // Close enough already: leave it exactly where it was put.
     return bd < SITE_REACH * 0.8 ? { x, y, lane: best.lane } : best;
   }
+  /** Cursor moved with the road or bridge tool in hand. */
+  toolMove(x: number, y: number) {
+    if (this.tool === 'bridge') {
+      this.bridgePick = planBridge(this.sim, x, y, Math.max(3, 26 / this.cam.z));
+      return;
+    }
+    if (this.tool !== 'road') return;
+    let bd = this.roadStart ? 1e9 : Math.max(2, 26 / this.cam.z);
+    let hit: { lane: string; i: number } | null = null;
+    for (const l of this.sim.s.lanes) {
+      if (l.retired || (this.roadStart && this.roadStart.lane !== l.id)) continue;
+      for (let i = 0; i < l.pts.length / 2; i++) {
+        const d = Math.hypot(l.pts[2 * i] - x, l.pts[2 * i + 1] - y);
+        if (d < bd) (bd = d), (hit = { lane: l.id, i });
+      }
+    }
+    if (!hit) {
+      if (!this.roadStart) this.roadPick = null;
+      return;
+    }
+    const l = this.sim.lane(hit.lane)!;
+    // Before the first click the whole lane is offered, afterwards the stretch up to the cursor.
+    const ia = this.roadStart ? this.roadStart.i : 0;
+    const ib = this.roadStart ? hit.i : l.pts.length / 2 - 1;
+    if (this.roadPick && this.roadPick.lane === l.id && this.roadPick.ia === ia && this.roadPick.ib === ib) return;
+    this.roadPick = { lane: l.id, ia, ib, plan: planPave(this.sim, l, ia, ib) };
+    this.poke();
+  }
+  roadStart: { lane: string; i: number } | null = null;
+  /** Paves the picked stretch, or a whole lane. */
+  paveNow(lane: string, ia: number, ib: number) {
+    const e = pave(this.sim, lane, ia, ib);
+    this.cancelTool();
+    if (e) return this.say(e, 'bad');
+    sfx('place');
+    this.say('Road marked out in parts. Each part opens as soon as its materials arrive', 'good');
+  }
   placeAt(x: number, y: number) {
+    if (this.tool === 'road') {
+      this.toolMove(x, y);
+      const r = this.roadPick;
+      if (!r) return this.say('Roads follow lanes. Click a lane');
+      if (!this.roadStart) {
+        const l = this.sim.lane(r.lane)!;
+        let i = 0;
+        let bd = 1e9;
+        for (let k = 0; k < l.pts.length / 2; k++) {
+          const d = Math.hypot(l.pts[2 * k] - x, l.pts[2 * k + 1] - y);
+          if (d < bd) (bd = d), (i = k);
+        }
+        this.roadStart = { lane: r.lane, i };
+        this.roadPick = null;
+        this.toolMove(x, y);
+        sfx('pick');
+        return this.poke();
+      }
+      return this.paveNow(r.lane, r.ia, r.ib);
+    }
+    if (this.tool === 'bridge') {
+      const b = bridgeAt(this.sim, x, y, Math.max(3, 26 / this.cam.z));
+      if (typeof b === 'string') return this.say(b, 'bad');
+      sfx('place');
+      this.cancelTool();
+      this.sel = { kind: 'struct', id: b.id };
+      return this.say('Bridge site marked. Haul the materials to the bank', 'good');
+    }
     if (this.tool !== 'generator') return;
     const at = this.siteSpot(x, y);
     const err = buildAt(this.sim, 'generator', at.x, at.y);
