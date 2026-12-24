@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import '@fontsource/ibm-plex-sans-condensed/300.css';
 import '@fontsource/ibm-plex-sans-condensed/400.css';
 import '@fontsource/ibm-plex-sans-condensed/500.css';
 import '@fontsource/ibm-plex-sans-condensed/600.css';

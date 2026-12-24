@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const seed = process.argv[2] ?? '1';
 const port = 4100 + Math.floor(Math.random() * 800);
-const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort', ...(process.env.OUT ? ['--outDir', process.env.OUT] : [])], { stdio: 'ignore', detached: true });
+const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort', '--bypass-lock', ...(process.env.OUT ? ['--outDir', process.env.OUT] : [])], { stdio: 'ignore', detached: true });
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 860 } });

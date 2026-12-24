@@ -78,83 +78,148 @@ float contour(vec3 s, float step, float w){
   return mix(.16, l, smoothstep(2.5, 7., gap));
 }
 
+float vn(vec2 p){
+  vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y);
+}
+const mat2 R2 = mat2(.8,.6,-.6,.8);
+float fbm(vec2 p){ float a=0.,k=.5; for(int i=0;i<4;i++){ a+=k*vn(p); p=R2*p*2.03+3.1; k*=.5; } return a; }
+
 void main(){
   vec2 px = vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y);
   vec2 p = uCam + (px - uRes*.5)/uScale;
   vec2 edge = min(p, SZ-p);
   float inside = smoothstep(-.02, .02, min(edge.x, edge.y)*uScale);
-  vec3 ink = vec3(.016,.035,.050);
+  vec3 ink = vec3(.028,.036,.042);
   if(inside <= 0.){
-    float fr = exp(-max(-edge.x, -edge.y)*uScale*.05);
-    o = vec4(ink*.6 + vec3(.02,.07,.09)*fr, 1.); return;
+    // Past the edge of the scan there is only haze.
+    float fr = exp(-max(-edge.x, -edge.y)*uScale*.012);
+    o = vec4(ink + vec3(.040,.052,.060)*fr*(.5+.7*fbm(p*.06+uTime*.01)), 1.); return;
   }
   vec3 s = surf(p);
-  // Nudge the lookup so patches of cover have ragged edges instead of grid steps.
   vec2 wob = vec2(sin(p.y*2.1+p.x*.9)+sin(p.y*4.7), sin(p.x*2.3-p.y*.7)+sin(p.x*5.1))*.22;
   vec4 g = texture(uG, (p+wob)/SZ);
   float rv = texture(uR, p/SZ).r;
   vec4 d = texture(uD, p/SZ);
   float e = clamp((s.z-60.)/900., 0., 1.);
+  float near = smoothstep(4., 12., uScale);
+  float fine = smoothstep(9., 24., uScale);
 
-  vec3 low = vec3(.07,.37,.43), mid = vec3(.20,.66,.66), high = vec3(.80,.90,.98);
-  vec3 line = e < .35 ? mix(low, mid, e/.35) : mix(mid, high, (e-.35)/.65);
-  float shade = dot(normalize(vec3(-s.xy*.035, 1.)), normalize(vec3(-.5,-.65,.55)));
-  vec3 c = ink + vec3(.012,.040,.050)*(shade*1.5 - .35) + vec3(.02,.035,.05)*e;
+  // Rock with some grain of its own, which only shows once you are close enough to see it.
+  float n1 = fbm(p*.35), n2 = fbm(p*1.7+9.), n3 = fbm(p*5.5);
+  vec2 bp = R2*p*1.9; float b0 = fbm(bp);
+  vec2 bump = vec2(b0-fbm(bp+R2*vec2(.3,0)), b0-fbm(bp+R2*vec2(0,.3)))*mix(9.,30.,near);
+  float rough = .55 + .9*g.b + .3*e;
+  vec3 nrm = normalize(vec3(-(s.xy + bump*rough)*.055, 1.));
+  float sun = dot(nrm, normalize(vec3(-.62,-.58,.52)));
+  float lit = clamp(.16 + 1.02*max(sun,0.), 0., 1.5);
+  float slope = length(s.xy);
 
-  // Ground cover: marks up close, a wash of colour from far away.
-  float near = smoothstep(5., 11., uScale);
-  vec2 cell = floor(p*2.); vec2 fr = fract(p*2.) - .5;
+  vec3 rock = mix(vec3(.205,.212,.215), vec3(.262,.258,.250), n2);
+  vec3 moss = mix(vec3(.140,.172,.118), vec3(.205,.222,.142), n2);
+  vec3 ash  = vec3(.47,.50,.52);
+  float green = smoothstep(.34,.62,n1 + .25*(1.-e)) * (1.-smoothstep(16.,42.,slope)) * (1.-smoothstep(.30,.62,e));
+  vec3 c = mix(rock, moss, green*.9);
+  c = mix(c, ash, smoothstep(.50,.92,e + (n1-.5)*.35) * (1.-.45*smoothstep(18.,46.,slope)));
+
+  // Ground cover
+  vec2 tp = R2*p*2.4 + (vec2(n1,n2)-.5)*2.6;
+  vec2 cell = floor(tp); vec2 fr = fract(tp) - .5;
   float rnd = hash(cell);
-  vec2 off = (vec2(rnd, hash(cell+7.3)) - .5)*.5;
-  float px2 = 2./uScale;
-  if(g.g > .3){
-    float dotm = 1. - smoothstep(.10, .10+px2, length(fr-off) - .06*rnd);
-    c += vec3(.05,.20,.13)*mix(.24, dotm*.95+.10, near)*smoothstep(.3,.7,g.g);
+  vec2 off = (vec2(rnd, hash(cell+7.3)) - .5)*.62;
+  float px2 = 2.4/uScale;
+  float wood = smoothstep(.3,.7,g.g + (n2-.5)*.4);
+  if(wood > 0.){
+    float r = .20+.18*rnd;
+    float crown = 1. - smoothstep(r, r+px2+.05, length(fr-off));
+    float top = 1. - smoothstep(r*.2, r, length(fr-off+vec2(.10,.10)));
+    vec3 canopy = vec3(.070,.098,.078);
+    c = mix(c, mix(canopy*1.2, mix(canopy*.7, canopy*(1.1+1.5*top), crown), near), wood*.82);
   }
-  if(g.b > .3){
-    vec2 q = fr-off; float a = abs(q.x)*1.7+q.y;
-    float tri = (1.-smoothstep(.02,.02+px2,abs(a-.12)))*step(-.16,q.y)*step(q.y,.14);
-    c += vec3(.20,.17,.15)*mix(.24, tri*.9+.10, near)*smoothstep(.3,.7,g.b);
+  float scree = smoothstep(.3,.7,g.b);
+  if(scree > 0.){
+    vec2 q = fr-off*.7; float stone = 1.-smoothstep(.15+.18*rnd,.18+.18*rnd+px2, abs(q.x)+abs(q.y)*1.3);
+    vec3 grit = vec3(.31,.30,.285)*(.72+.6*n3);
+    c = mix(c, mix(grit, grit*(.72+.75*stone), near), scree*.8);
   }
-  if(g.a > .3){
-    vec2 q = abs(fract(p*1.5+hash(floor(p*1.5))*.3)-.5);
-    float sq = 1.-smoothstep(.0,px2*.9,abs(max(q.x,q.y)-.27));
-    c += vec3(.20,.11,.16)*mix(.24, sq*.6+.10, near)*smoothstep(.3,.7,g.a);
+  float ruin = smoothstep(.3,.7,g.a);
+  if(ruin > 0.){
+    // Footings of buildings that are no longer there.
+    vec2 bc = floor(p*.9+.3); vec2 bq = abs(fract(p*.9+.3)-.5);
+    float hs = hash(bc+3.7); vec2 half_ = vec2(.20+.22*hash(bc), .20+.22*hs);
+    float box = max(bq.x-half_.x, bq.y-half_.y);
+    float wall = (1.-smoothstep(0.,1.6/uScale+.015,abs(box)))*step(.28,hs);
+    c = mix(c, vec3(.190,.180,.172)*(.8+.5*n2), ruin*.6);
+    c += vec3(.30,.27,.23)*wall*ruin*mix(.35,.75,near);
   }
+  c *= lit*mix(1.62,1.18,smoothstep(.25,.6,e));
+  c *= mix(1., .82+.36*n3, fine*.8);
 
-  // Contours: three weights that hand over as you zoom.
-  float c100 = contour(s, 100., 1.5);
-  float c20 = contour(s, 20., .7);
-  float c5 = contour(s, 5., .4);
-  float k20 = smoothstep(1.6, 4., uScale), k5 = smoothstep(16., 30., uScale);
-  c += line*(c100*.62 + c20*.34*k20 + c5*.13*k5);
+  // Worn paths: trodden earth
+  float tr = smoothstep(.05,.80,d.r + (n3-.5)*.14*near);
+  c = mix(c, vec3(.300,.262,.205)*(.45+.65*lit), tr*.78);
 
   // Water. The texture holds depth inside the channel, fading to nothing at the bank.
   float w = smoothstep(.10, .10+.25/max(1.,uScale*.35), rv);
   if(rv > .01){
-    float flow = .5+.5*sin(s.z*2.2 + uTime*1.8);
-    vec3 wc = mix(vec3(.05,.24,.44), vec3(.09,.35,.86), smoothstep(.25,.75,rv));
-    c = mix(c, wc*(.66+.22*flow*near) + ink, w*.88);
-    c += vec3(.16,.46,.66)*smoothstep(.02,.12,rv)*(1.-smoothstep(.12,.26,rv))*.55;
+    float rip = fbm(vec2(p.x*2.2-uTime*.10, p.y*2.2+uTime*.16)+n1*2.);
+    float deep = smoothstep(.25,.75,rv);
+    vec3 wc = mix(vec3(.225,.285,.305), vec3(.060,.098,.122), deep);
+    float glint = smoothstep(.56,.74,rip)*(.45+.55*near);
+    wc += vec3(.40,.47,.50)*glint*mix(.42,.20,deep);
+    c = mix(c, wc, w*.94);
+    c += vec3(.38,.44,.46)*smoothstep(.02,.12,rv)*(1.-smoothstep(.12,.30,rv))*.38;
   }
 
-  // Worn paths
-  c += vec3(.55,.46,.30)*smoothstep(.04,.75,d.r)*.42;
-  // Reference grid, 5 km apart
+  // Contours, laid over the land like a readout: three weights that hand over as you zoom.
+  float c100 = contour(s, 100., 1.1);
+  float c20 = contour(s, 20., .5);
+  float c5 = contour(s, 5., .35);
+  float k20 = smoothstep(1.6, 5., uScale), k5 = smoothstep(16., 30., uScale);
+  vec3 line = mix(vec3(.52,.70,.78), vec3(.86,.93,.96), e);
+  float scan = c100*.30 + c20*.135*k20 + c5*.07*k5;
+  c += line*scan*(1.-.6*w);
+
+  // Low mist, drifting
+  float mist = fbm(p*.045 + vec2(uTime*.006, uTime*.0025));
+  mist = smoothstep(.40,.78,mist + .16*(1.-smoothstep(.0,.34,e)) - .12*smoothstep(.25,.6,e));
+  c = mix(c, vec3(.42,.47,.50), mist*.30*(1.-.35*fine));
+
+  // Timefall: the land goes dark and wet under it, with rain falling across
+  if(d.b > .01){
+    float edge_ = d.b*(.72+.56*fbm(p*.22 + vec2(-uTime*.05, uTime*.02)));
+    float r = smoothstep(.10,.62,edge_);
+    vec2 q = vec2(px.x + px.y*.22, px.y);
+    float col = hash(vec2(floor(q.x/3.), 4.));
+    float streak = step(.62,col)*smoothstep(.72,1.,fract(q.y/170. + col*13. - uTime*(1.5+col)));
+    float grey = dot(c, vec3(.30,.55,.15));
+    c = mix(c, vec3(grey)*vec3(.44,.50,.57) + vec3(.012,.017,.024), r*.86);
+    c += vec3(.50,.58,.64)*streak*r*.30;
+    float rim = smoothstep(.05,.14,edge_)*(1.-smoothstep(.14,.30,edge_));
+    c += (.5+.5*cos(6.283*(edge_*3.6+vec3(.0,.33,.67))))*rim*.055;
+  }
+
+  // Reference grid, 5 km apart, marked only where the lines cross
   vec2 gd = abs(fract(p/50.+.5)-.5)*50.*uScale;
-  c += vec3(.08,.20,.24)*(1.-smoothstep(.0,1.2,min(gd.x,gd.y)))*.5;
+  float cross_ = (1.-smoothstep(.0,1.1,min(gd.x,gd.y)))*(1.-smoothstep(5.,8.,max(gd.x,gd.y)));
+  c += vec3(.55,.68,.74)*cross_*.6;
 
   // Scanner sweep, and the reveal on a new game
-  float sweep = mod(uTime*9., 760.) - 40.;
+  float sweep = mod(uTime*11., 900.) - 40.;
   float sd = p.x - sweep;
-  c += line*c20*.5*exp(-sd*sd*.02);
+  float trail_ = sd < 0. ? exp(sd*.075) : 0.;
+  c += line*(c20*k20*.5+c100*.5)*trail_*.42 + vec3(.55,.76,.86)*exp(-sd*sd*3.)*.16;
   if(uIntro < 1.){
     float r = length(p - uCam)/420.;
     float f = uIntro*1.25;
     float edgeG = exp(-pow((r-f)*26.,2.));
-    c = c*smoothstep(f, f-.08, r) + line*edgeG*.8*(1.-uIntro);
+    c = mix(ink, c, smoothstep(f, f-.10, r)) + line*edgeG*(.25+c20)*.8*(1.-uIntro);
   }
-  o = vec4(c*inside, 1.);
+  // A cold grade, and a little shade towards the corners
+  c = mix(vec3(dot(c,vec3(.3,.55,.15))), c, .86)*vec3(.94,1.,1.05);
+  vec2 v = (gl_FragCoord.xy/uRes-.5);
+  c *= 1.-.42*dot(v,v);
+  o = vec4(mix(ink, c, inside), 1.);
 }`;
 
 export class TerrainGL {
@@ -279,7 +344,7 @@ export class TerrainGL {
     c.height = H * 3;
     const x = c.getContext('2d')!;
     const im = x.createImageData(c.width, c.height);
-    const tint = [[8, 22, 28], [9, 34, 30], [30, 30, 32], [34, 24, 34], [16, 60, 100], [24, 80, 190]];
+    const tint = [[38, 42, 38], [20, 28, 23], [58, 57, 54], [44, 41, 38], [62, 76, 82], [20, 32, 40]];
     for (let j = 0; j < c.height; j++)
       for (let i = 0; i < c.width; i++) {
         const k = ((j / 3) | 0) * W + ((i / 3) | 0);
@@ -288,9 +353,9 @@ export class TerrainGL {
         const on = Math.floor(t.h[k] / 25) !== Math.floor(t.h[r] / 25) || Math.floor(t.h[k] / 25) !== Math.floor(t.h[d] / 25);
         const g = tint[t.ground[k]];
         const o = (j * c.width + i) * 4;
-        im.data[o] = g[0] + (on ? 24 : 0);
-        im.data[o + 1] = g[1] + (on ? 70 : 0);
-        im.data[o + 2] = g[2] + (on ? 74 : 0);
+        im.data[o] = g[0] + (on ? 30 : 0);
+        im.data[o + 1] = g[1] + (on ? 40 : 0);
+        im.data[o + 2] = g[2] + (on ? 45 : 0);
         im.data[o + 3] = 255;
       }
     x.putImageData(im, 0, 0);

@@ -17,3 +17,8 @@ Newest last. Each entry is a call made without asking, and why.
 13. **Waypoints instead of freehand drawing (asked for by the project owner, mid-build).** This overrides the brief's "routes are drawn freehand" and decision 4 above. The player clicks waypoints; the game finds the way between each pair for the chosen robot type and still shows time, battery and risk, with reasons, before anything is sent. Changing part of a lane works the same way. With an order open, the start is already set, so one click on the destination is enough.
 14. **The router weighs time against risk.** It prices the chance of a fall or an ambush in minutes, the same way dispatch does. It does not plan around battery: choosing where chargers go stays the player's problem.
 15. **Standing orders open once a first settlement joins,** and can serve any place that has taken 20 crates by hand. That keeps the manual start without making far cities a chore.
+
+16. **Look closer to the source, by request.** The user asked mid-build for a style closer to Death Stranding. The map is
+    now a lit relief of basalt, moss and ash under drifting mist with thin pale contours, and the interface uses
+    hairlines and light, widely spaced capitals. Gold is kept for the network and its cargo. All of it is drawn by the
+    game's own shader and styles. No logo, layout, text or image is copied, as the brief requires.

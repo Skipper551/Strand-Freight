@@ -7,8 +7,8 @@ import type { Lane, Place, Robot, Struct } from '../sim/types';
 import { TerrainGL } from './terrainGL';
 
 export const C = {
-  net: '#ffb454', netDim: 'rgba(255,180,84,', ink: '#050b10', text: '#d9edf0', dim: '#87a5ad',
-  bad: '#ff6b5e', warn: '#ffd166', good: '#7fe0b0', cool: '#6fd6de',
+  net: '#f5b45c', netDim: 'rgba(245,180,92,', ink: '#0b0f12', text: '#eaf0f2', dim: '#a3b1b8',
+  bad: '#ee7461', warn: '#e9c874', good: '#a4d3b6', cool: '#a8d2e3', coolDim: 'rgba(168,210,227,',
 };
 export const FONT = '"IBM Plex Sans Condensed", "Arial Narrow", sans-serif';
 export const MONO = '"IBM Plex Mono", ui-monospace, monospace';
@@ -181,12 +181,17 @@ export class View {
       x.lineWidth = 9;
       x.stroke();
     }
-    x.strokeStyle = 'rgba(4,9,13,.55)';
-    x.lineWidth = 4;
+    x.strokeStyle = 'rgba(9,12,15,.5)';
+    x.lineWidth = 4.5;
     x.stroke();
-    x.lineWidth = sel ? 2.2 : 1.5;
+    if (!l.closed) {
+      x.strokeStyle = C.netDim + '.16)';
+      x.lineWidth = 5;
+      x.stroke();
+    }
+    x.lineWidth = sel ? 2 : 1.3;
     if (l.closed) {
-      x.strokeStyle = 'rgba(255,107,94,.75)';
+      x.strokeStyle = 'rgba(238,116,97,.75)';
       x.setLineDash([3, 6]);
     } else x.strokeStyle = C.netDim + (sel || hov ? '1)' : '.72)');
     x.stroke();
@@ -195,7 +200,7 @@ export class View {
 
   route(plan: NonNullable<typeof game.plan>) {
     const x = this.x;
-    for (const [res, col] of [[plan.toSrc, 'rgba(111,214,222,.8)'], [plan.toDst, plan.ok ? '#fff1d8' : C.bad]] as const) {
+    for (const [res, col] of [[plan.toSrc, 'rgba(168,210,227,.8)'], [plan.toDst, plan.ok ? '#fff1d8' : C.bad]] as const) {
       if (!res) continue;
       for (const l of res.legs) {
         const lane = game.sim.lane(l.lane);
@@ -231,7 +236,7 @@ export class View {
     x.font = `${weight} ${size}px ${FONT}`;
     x.textAlign = align;
     x.lineWidth = 3.5;
-    x.strokeStyle = 'rgba(4,9,13,.85)';
+    x.strokeStyle = 'rgba(9,12,15,.85)';
     x.strokeText(text, px, py);
     x.fillStyle = col;
     x.fillText(text, px, py);
@@ -258,15 +263,15 @@ export class View {
     };
     if (sel || hov) {
       shape(R + 8 + (sel ? Math.sin(this.time * 4) * 1.5 : 0));
-      x.strokeStyle = p.joined ? C.netDim + '.55)' : 'rgba(111,214,222,.55)';
+      x.strokeStyle = p.joined ? C.netDim + '.55)' : 'rgba(168,210,227,.55)';
       x.lineWidth = 1.5;
       x.stroke();
     }
     shape(R);
-    x.fillStyle = 'rgba(6,14,20,.92)';
+    x.fillStyle = 'rgba(11,15,18,.90)';
     x.fill();
     x.strokeStyle = col;
-    x.lineWidth = p.joined ? 2.2 : 1.4;
+    x.lineWidth = p.joined ? 1.6 : 1.2;
     if (!p.joined) x.setLineDash([4, 3]);
     x.stroke();
     x.setLineDash([]);
@@ -275,12 +280,12 @@ export class View {
     x.fill();
     x.stroke();
     // Supply ring: how much of what it needs it is getting.
-    x.lineWidth = 2.5;
+    x.lineWidth = 1.6;
     x.beginPath();
-    x.arc(px, py, R + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
-    x.strokeStyle = p.sat > 0.8 ? 'rgba(127,224,176,.85)' : p.sat > 0.55 ? 'rgba(255,209,102,.85)' : 'rgba(255,107,94,.9)';
+    x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
+    x.strokeStyle = p.sat > 0.8 ? 'rgba(164,211,182,.8)' : p.sat > 0.55 ? 'rgba(233,200,116,.85)' : 'rgba(238,116,97,.9)';
     x.stroke();
-    if (game.cam.z > 1.7 || city || sel || hov) this.label(p.name, px, py + R + 20, p.joined ? C.text : '#a9cfd4', city ? 15 : 13, city ? 600 : 500);
+    if (game.cam.z > 1.7 || city || sel || hov) this.label(p.name, px, py + R + 20, p.joined ? C.text : '#c3d6dd', city ? 15 : 13, city ? 500 : 400);
     // Goods it is asking for.
     const orders = game.sim.s.orders.filter((o) => o.node === p.id);
     if (orders.length && game.cam.z > 3) {
@@ -329,10 +334,10 @@ export class View {
     }
     x.beginPath();
     x.arc(px, py, r, 0, 7);
-    x.fillStyle = 'rgba(6,14,20,.92)';
+    x.fillStyle = 'rgba(11,15,18,.90)';
     x.fill();
     x.lineWidth = 1.6;
-    x.strokeStyle = s.state === 'done' ? C.net : '#9fc3ca';
+    x.strokeStyle = s.state === 'done' ? C.net : '#b9ccd4';
     if (s.state !== 'done') x.setLineDash([3, 3]);
     x.stroke();
     x.setLineDash([]);
@@ -345,7 +350,7 @@ export class View {
       x.lineTo(px + r * 0.4, py - r * 0.14);
       x.lineTo(px, py - r * 0.14);
       x.closePath();
-      x.fillStyle = s.state === 'done' ? C.net : '#9fc3ca';
+      x.fillStyle = s.state === 'done' ? C.net : '#b9ccd4';
       x.fill();
     }
     if (s.state !== 'done') {
@@ -406,7 +411,7 @@ export class View {
       const t = (this.time * 0.8) % 1;
       x.beginPath();
       x.arc(px, py, 6 + t * 16, 0, 7);
-      x.strokeStyle = `rgba(255,107,94,${1 - t})`;
+      x.strokeStyle = `rgba(238,116,97,${1 - t})`;
       x.lineWidth = 2;
       x.stroke();
     }
