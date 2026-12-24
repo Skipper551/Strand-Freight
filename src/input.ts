@@ -183,11 +183,13 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     // Behind the menu, the help or the closing card nothing else listens.
     if (game.menu || game.help || game.finale) {
       if (e.key === 'Escape' || (e.key.toLowerCase() === 'm' && game.menu)) game.back();
+      else if (e.key === 'Enter' && game.finale) game.confirm();
       return;
     }
     const n = '1234'.indexOf(e.key);
     if (n >= 0) return game.setSpeed(SPEEDS[n + 1]);
     if (e.key === 'Escape') return game.back();
+    if (e.key.toLowerCase() === 'x' && !e.repeat) return game.toggleBot();
     if (e.key === 'Backspace' && game.stroke) return game.undoStroke();
     if (e.key === 'Enter') return game.confirm();
     if (!e.repeat && !e.altKey && command(e.key.toLowerCase())) return;
@@ -197,6 +199,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
+  for (const k of ['pointerdown', 'wheel', 'keydown'] as const) addEventListener(k, () => (game.touchedAt = performance.now()), { passive: true });
   let last = performance.now();
   const glide = (now: number) => {
     const d = (Math.min(50, now - last) / 1000) * (620 / game.cam.z);

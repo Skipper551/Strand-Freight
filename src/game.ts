@@ -3,6 +3,7 @@ import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
 import { alerts, offLane, type Act, type Alert } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
 import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
+import { Builder, setBot } from './sim/bot';
 import { alongs, pack, planBoth, planTrip, rankSources, type Along, type TripPlan } from './sim/dispatch';
 import { laneAccess, laneTrouble, surveyLine, surveyLegs, type Survey, type Trouble } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
@@ -52,7 +53,9 @@ export interface Stroke {
   aim: { to: Snap; path: Pt[] | null; state: 'ok' | 'wait' | null } | null;
 }
 
-const KEY = 'strand-freight.save';
+/** Your network and the one a bot started are kept apart, so watching never costs you anything. */
+export type Slot = 'mine' | 'bot';
+const KEYS: Record<Slot, string> = { mine: 'strand-freight.save', bot: 'strand-freight.bot' };
 const PREFS = 'strand-freight.prefs';
 export const SPEEDS = [0, 1, 3, 8, 20];
 
@@ -110,7 +113,15 @@ class Game {
   /** The card for the day the last place joins. */
   finale = false;
   cam = { x: W / 2, y: H / 2, z: 3 };
-  camTo: { x: number; y: number; z?: number } | null = null;
+  /** Where the view is headed. With ms it takes that long and eases in and out, otherwise it hurries there. */
+  camTo: { x: number; y: number; z?: number; ms?: number; from?: { x: number; y: number; z: number; t: number } } | null = null;
+  slot: Slot = 'mine';
+  /** when the player last moved the view or clicked on the map */
+  touchedAt = 0;
+  /** whether the view goes along with what the bot does */
+  tour = true;
+  finaleAt = 0;
+  private bot: Builder | null = null;
   introAt = 0;
   storageOk = true;
   error = '';
@@ -143,9 +154,9 @@ class Game {
       this.storageOk = false;
     }
   }
-  hasSave() {
+  hasSave(slot: Slot = 'mine') {
     try {
-      return !!localStorage.getItem(KEY);
+      return !!localStorage.getItem(KEYS[slot]);
     } catch {
       return false;
     }
@@ -153,7 +164,7 @@ class Game {
   save(quiet = true) {
     if (this.screen !== 'play') return;
     try {
-      localStorage.setItem(KEY, serialize(this.sim));
+      localStorage.setItem(KEYS[this.slot], serialize(this.sim));
       this.storageOk = true;
       if (!quiet) this.say('Saved in this browser', 'good');
     } catch {
@@ -162,11 +173,11 @@ class Game {
     }
     this.savedAt = performance.now();
   }
-  load(): boolean {
+  load(slot: Slot = 'mine'): boolean {
     try {
-      const t = localStorage.getItem(KEY);
+      const t = localStorage.getItem(KEYS[slot]);
       if (!t) return false;
-      this.enter(deserialize(t));
+      this.enter(deserialize(t), slot);
       this.speed = 0;
       this.lastSpeed = 1;
       return true;
@@ -176,13 +187,40 @@ class Game {
       return false;
     }
   }
-  start(seed: number) {
-    this.enter(newGame(seed));
+  start(seed: number, slot: Slot = 'mine') {
+    this.enter(newGame(seed), slot);
     this.speed = 1;
     this.introAt = performance.now();
   }
-  private enter(sim: Sim) {
+  /** Opens the network the bot looks after, or gives it a new one. */
+  watchBot(seed: number | null) {
+    if (seed !== null || !this.load('bot')) this.start(seed ?? Math.floor(Math.random() * 1e6), 'bot');
+    this.setBot(true);
+    this.speed = this.lastSpeed = 3;
+    this.tour = true;
+    this.touchedAt = 0;
+    this.poke();
+  }
+  get botOn() {
+    return !!this.sim.s.bot?.on;
+  }
+  setBot(on: boolean) {
+    setBot(this.sim, on);
+    this.bot = on ? new Builder(this.sim) : null;
+    this.touchedAt = performance.now();
+    if (on) this.closeDraft(), this.cancelTool(), (this.building = false), (this.soDraft = null);
+    else this.camTo = null;
+    this.poke();
+  }
+  toggleBot() {
+    const on = !this.botOn;
+    this.setBot(on);
+    this.say(on ? 'The bot plays from here. It takes nothing of yours away, and you can take over at any time' : 'You have the controls. What the bot built and set up stays', 'good');
+  }
+  private enter(sim: Sim, slot: Slot) {
     this.sim = sim;
+    this.slot = slot;
+    this.bot = sim.s.bot?.on ? new Builder(sim) : null;
     this.screen = 'play';
     this.sel = null;
     this.tool = 'none';
@@ -216,6 +254,7 @@ class Game {
   /** The last place has joined: step back to see the whole network, and show what it took. */
   celebrate() {
     this.finale = true;
+    this.finaleAt = performance.now();
     this.sel = null;
     this.tab = null;
     this.building = false;
@@ -240,15 +279,16 @@ class Game {
   }
 
   /** Advances the fixed-step simulation by real time. Returns how far we are into the next tick. */
-  advance(dt: number): number {
+  advance(dt: number, budget = 24, most = 0.1): number {
     if (this.screen !== 'play' || this.speed === 0 || this.menu || this.help) return this.acc;
-    this.acc += Math.min(dt, 0.1) * 10 * this.speed;
+    this.acc += Math.min(dt, most) * 10 * this.speed;
     const t0 = performance.now();
     while (this.acc >= 1) {
       this.sim.step();
+      if (this.bot && this.sim.s.tick % 300 === 0) this.bot.act();
       this.acc -= 1;
       // Never let a slow machine spiral: drop time instead of falling behind.
-      if (performance.now() - t0 > 24) {
+      if (performance.now() - t0 > budget) {
         this.acc = Math.min(this.acc, 1);
         break;
       }
@@ -267,15 +307,15 @@ class Game {
     if (at !== this.listAt) (this.listAt = at), (this.list = alerts(this.sim));
     return this.list;
   }
-  tray(): 'send' | 'lane' | 'build' | 'note' | null {
+  tray(): 'send' | 'lane' | 'build' | 'note' | 'bot' | null {
     if (this.draft) return 'send';
     if (this.tool === 'draw' || this.tool === 'edit') return 'lane';
     if (this.tool === 'connect' || this.tool === 'target') return 'note';
-    return this.building || this.tool !== 'none' ? 'build' : null;
+    return this.building || this.tool !== 'none' ? 'build' : this.botOn && !this.finale ? 'bot' : null;
   }
   toggleTab(t: Tab) {
     this.tab = this.tab === t ? null : t;
-    if (this.tab && innerWidth < 1360 && this.tray()) (this.draft = null), (this.building = false), this.cancelTool();
+    if (this.tab && innerWidth < 1360 && this.tray() && this.tray() !== 'bot') (this.draft = null), (this.building = false), this.cancelTool();
     if (this.tab !== 'routine') this.soDraft = null;
     else if (!this.sim.s.standing.length && standingOpen(this.sim)) return this.openStanding();
     this.poke();

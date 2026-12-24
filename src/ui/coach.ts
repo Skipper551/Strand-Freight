@@ -32,6 +32,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   if (g.tool === 'connect') return { text: 'Click a place to connect it, or to cut it off again' };
   if (g.tool === 'target') return null;
   if (g.soDraft) return { text: g.soDraft.a && g.soDraft.b ? 'Press Enter to set it going' : g.soDraft.a ? 'Click the place at the other end' : 'Click the two places it should run between' };
+  if (g.botOn) return null;
   if (first) {
     if (g.draft) {
       if (g.plan?.ok) return { text: 'The trip checks out. Press Send' };

@@ -67,6 +67,10 @@ option:disabled { color: #6b777c; }
 .speed button { width: 36px; height: 32px; text-align: center; font: 400 var(--t1)/32px var(--mono); color: var(--dim); }
 .speed button:hover { color: var(--bone); }
 .speed .on { color: var(--ice); box-shadow: inset 0 -2px var(--ice); }
+.who { display: flex; margin-left: 14px; border: 1px solid var(--hair2); }
+.who button { height: 28px; padding: 0 12px; font-size: var(--t1); color: var(--dim); }
+.who button:hover { color: var(--bone); }
+.who .on { color: var(--ice); background: var(--pick); }
 .goods { margin: 0 auto; display: flex; align-items: center; }
 .goods > .cap { margin-right: 10px; text-align: right; }
 .gd { width: 52px; height: 48px; padding: 9px 5px 0; display: grid; grid-template-columns: 18px 1fr; row-gap: 4px; column-gap: 3px; align-items: center; }
@@ -405,6 +409,19 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .types button { padding: 0 12px; height: 28px; white-space: nowrap; }
 .tray.note { display: flex; align-items: center; gap: 24px; max-width: 900px; }
 .tray.note h2 { flex: 1; }
+.tray.bot { right: auto; margin: 0; width: 620px; }
+.tray.bot header { margin-bottom: 2px; }
+.tray.bot .pl { height: 32px; padding: 0 12px; }
+.past em { display: inline-block; width: 124px; }
+.last { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; width: 100%; padding: 4px 0 8px; animation: rise 0.5s both; }
+.last b { font-size: var(--t3); line-height: 26px; font-weight: 400; }
+.last span { grid-column: 1 / 3; color: var(--dim); line-height: 19px; }
+.last:not(:disabled):hover b, .past button:not(:disabled):hover { color: var(--ice); }
+.past { border-top: 1px solid var(--hair); padding-top: 6px; }
+.past.all { max-height: 230px; overflow: auto; }
+.past button { display: block; width: 100%; height: 24px; font-size: var(--t1); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.last em { grid-area: 1 / 2; align-self: center; color: var(--dim); }
+.last em, .past em { font: 400 var(--t1)/16px var(--mono); }
 .tray.fin { max-width: 720px; padding: 22px 28px 24px; border-top-color: var(--gold); animation: rise 1.4s 1.2s both; }
 .tray.fin h2 { font-size: var(--t5); line-height: 34px; font-weight: 300; }
 .tray.fin > p { color: var(--dim); max-width: 600px; margin: 6px 0 16px; }
@@ -448,6 +465,10 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .title .go, .title .pl { height: 48px; padding: 0 26px; font-size: var(--t3); }
 .seed { display: grid; gap: 4px; font-size: var(--t1); color: var(--dim); }
 .seed input { width: 132px; height: 28px; font: 400 var(--t2)/20px var(--mono); }
+.botplay { display: grid; gap: 2px; margin-top: 26px; padding: 10px 0 10px 14px; box-shadow: inset 2px 0 var(--hair2); max-width: 520px; text-align: left; }
+.botplay:hover { box-shadow: inset 2px 0 var(--ice); background: var(--hover); }
+.botplay b { font-weight: 400; font-size: var(--t3); line-height: 24px; }
+.botplay span { color: var(--dim); line-height: 19px; }
 .legal { margin-top: 34px; font-size: var(--t1); line-height: 18px; color: var(--dim); max-width: 560px; }
 .modal { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 9, 10, 0.72); }
 .box { position: relative; width: 380px; max-height: calc(100vh - 40px); overflow-y: auto; padding: 20px 24px 22px; background: #0c1113; border-top: 1px solid var(--hair2); }

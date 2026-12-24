@@ -1,11 +1,12 @@
 import { extend, limits, placeCentre } from './centre';
-import { GOODS } from './goods';
+import { GOODS, type GoodId } from './goods';
 import { addGroup, addLane, addStanding, removeLane, removeStanding, assemble, buildAt, knows, sendHaul, setGroup, snapTo } from './commands';
 import { pack, planTrip, tripTime } from './dispatch';
 import { batteryCap } from './robotTypes';
 import { pave, planPave } from './build';
 import { addRail, buildTrain, feed, isOpen, railBed, railCost } from './rail';
 import { laneAccess } from './explain';
+import { findPath } from './graph';
 import { resample } from './lanes';
 import { robotCost, routeThrough } from './route';
 import type { Sim } from './sim';
@@ -84,6 +85,21 @@ function takeStock(sim: Sim): BotState {
   return { on: false, group: group?.id ?? '', linked: sim.s.places.filter((p) => p.joined || seen.has(p.id)).map((p) => p.id), done: [], orders: [], said: [] };
 }
 
+/** Hands the network to the bot, or back. It learns what stands here now, and keeps what it knew. */
+export function setBot(sim: Sim, on: boolean) {
+  const old = sim.s.bot;
+  if (on) {
+    const now = takeStock(sim);
+    // What already stands is no news of its own.
+    const had = [...sim.s.places.filter((p) => p.dc).map((p) => `open ${p.id}`), ...sim.s.rails.filter((r) => isOpen(sim, r)).map((r) => `had ${r.id}`)];
+    sim.s.bot = { ...now, group: sim.s.groups.some((g) => g.id === old?.group) ? old!.group : now.group, linked: [...new Set([...(old?.linked ?? []), ...now.linked])], done: [...new Set([...(old?.done ?? []), ...had])], orders: old?.orders ?? [], said: old?.said ?? [] };
+    // Somebody has to bring materials to building sites.
+    const g = sim.s.groups.find((q) => q.id === sim.s.bot!.group);
+    if (g && !sim.s.groups.some((q) => q.build)) g.build = true;
+  }
+  if (sim.s.bot) sim.s.bot.on = on;
+}
+
 /**
  * A competent player: links places outward, builds power, adds robots and leaves standing orders. It uses the same
  * commands and the same router as the interface. The game runs it when the bot is playing, and the long tests always do.
@@ -150,7 +166,8 @@ export class Builder {
   private reach(): boolean {
     const { sim, me } = this;
     const s = sim.s;
-    if (s.structs.some((q) => q.state !== 'done') || s.places.some((p) => me.linked.includes(p.id) && !p.joined)) return false;
+    // A site that nobody has finished in three days does not hold everything else up.
+    if (s.structs.some((q) => q.state !== 'done' && sim.min - q.born < 4320) || s.places.some((p) => me.linked.includes(p.id) && !p.joined)) return false;
     const next = s.places.filter((p) => !me.linked.includes(p.id)).sort((a, b) => this.near(a).d - this.near(b).d)[0];
     if (!next) return false;
     const from = this.near(next).p;
@@ -212,6 +229,8 @@ export class Builder {
     for (const p of s.places) {
       if (!me.linked.includes(p.id) || p.joined || s.standing.some((q) => q.a === p.id || q.b === p.id)) continue;
       let sent = s.robots.filter((r) => r.job?.dst === p.id).length;
+      const off: string[] = [];
+      const load: Partial<Record<GoodId, number>> = {};
       let tries = 6;
       for (const r of s.robots) {
         if (sent >= 3 || !tries) break;
@@ -221,10 +240,16 @@ export class Builder {
           const { items } = pack(sim, r, src.id, p.id, null);
           if (items.length && tries-- && planTrip(sim, r, src.id, p.id, items).ok && !sendHaul(sim, r.id, src.id, p.id, items)) {
             sent++;
-            this.say(`${r.name} set off for ${p.name}`, `${items.map((i) => `${i.qty} ${GOODS[i.good].name.toLowerCase()}`).join(', ')}. Deliveries win its trust, and with enough of it the place joins`, p);
+            off.push(r.name);
+            for (const i of items) load[i.good] = (load[i.good] ?? 0) + i.qty;
             break;
           }
         }
+      }
+      if (off.length) {
+        const who = off.length > 1 ? `${off.slice(0, -1).join(', ')} and ${off.at(-1)}` : off[0];
+        const what = (Object.entries(load) as [GoodId, number][]).sort((a, b) => b[1] - a[1]).map(([g, n]) => `${n} ${GOODS[g].name.toLowerCase()}`).join(', ');
+        this.say(`${who} set off for ${p.name}`, `They carry ${what}. Deliveries win its trust, and with enough of it the place joins`.replace('They carry', off.length > 1 ? 'They carry' : 'It carries'), p);
       }
     }
   }
@@ -248,6 +273,11 @@ export class Builder {
     for (const c of sim.s.wild.camps)
       for (const l of sim.s.lanes) {
         if (l.retired || risk(l) <= 0.03 || !this.once(`camp ${c.id} ${Math.round(c.x)} ${l.name}`)) continue;
+        // Another lane may already lead past them.
+        const ends = sim.graph().stops.get(l.id)?.slice().sort((a, b) => a.i - b.i).map((a) => a.v) ?? [];
+        const kit = { type: 'light' as const, spare: false, cover: false };
+        const way = ends.length > 1 ? findPath(sim, kit, { at: ends[0] }, ends.at(-1)!, 1e6, 0.5) : null;
+        if (way && way.mule < 0.03) continue;
         const m = l.pts.length;
         const n = drawLane(sim, { x: l.pts[0], y: l.pts[1] }, { x: l.pts[m - 2], y: l.pts[m - 1] });
         // A camp right beside a place cannot be walked around.
@@ -296,8 +326,12 @@ export class Builder {
       if (!isOpen(sim, r)) continue;
       const end = sim.place(r.b);
       if (this.once(`open ${r.id}`)) {
+        const n = s.structs.length;
         powerRail(sim, r);
-        this.say(`The line from ${r.name} is open`, 'Generators beside the track keep trains at full speed', end);
+        const more = s.structs.length > n;
+        if (!this.me.done.includes(`had ${r.id}`)) this.say(`The line from ${r.name} is open`, 'Generators beside the track keep trains at full speed', end);
+        else if (more) this.say(`Adding generators beside the line from ${r.name}`, 'Trains crawl where the track has no power', end);
+        else continue;
         return true;
       }
       if (s.trains.filter((t) => t.line === r.id).length < 2 && !buildTrain(sim, r.id, r.a)) {

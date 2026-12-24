@@ -10,6 +10,7 @@ import { game } from './game';
 import { bindInput } from './input';
 import { View } from './render/view';
 import { App } from './ui/app';
+import { tour } from './ui/tour';
 import { watch } from './ui/watch';
 
 game.boot();
@@ -31,6 +32,8 @@ function loop(now: number) {
     if (now - ui > 220) {
       ui = now;
       watch(view);
+      tour(view, now);
+      name();
       game.poke();
     }
   } catch (e) {
@@ -44,7 +47,33 @@ function loop(now: number) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-addEventListener('visibilitychange', () => document.hidden && game.save());
+
+/** While a bot plays, the tab says how far it is. */
+function name() {
+  const on = game.sim.s.places.filter((p) => !p.dc);
+  const t = game.screen === 'play' && game.botOn ? `Day ${game.sim.day}, ${on.filter((p) => p.joined).length} of ${on.length} connected` : 'Strand Freight';
+  if (document.title !== t) document.title = t;
+}
+
+// Pages in the background get no frames and slow timers. A worker still keeps time, so the bot plays on behind other
+// tabs. A network you play yourself waits for you.
+let beat: Worker | null = null;
+function behind() {
+  if (document.hidden) game.save();
+  beat?.terminate();
+  beat = null;
+  if (!document.hidden || !game.botOn || game.screen !== 'play') return;
+  const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250)'], { type: 'text/javascript' }));
+  beat = new Worker(url);
+  URL.revokeObjectURL(url);
+  beat.onmessage = () => {
+    const now = performance.now();
+    game.advance((now - last) / 1000, 100, 1);
+    last = now;
+    name();
+  };
+}
+addEventListener('visibilitychange', behind);
 addEventListener('pagehide', () => game.save());
 // For scripted play and debugging from the console.
 Object.assign(window, { game, view });

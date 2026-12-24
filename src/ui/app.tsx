@@ -5,6 +5,7 @@ import { GOODS, type GoodId } from '../sim/goods';
 import { isFree } from '../sim/robots';
 import { wake } from './audio';
 import { clock, Close, Figs, Key, num, Row, useGame } from './bits';
+import { BotTray } from './bot';
 import { CentrePanel } from './centre';
 import { coach } from './coach';
 import { Fleet, FleetFoot } from './fleet';
@@ -46,6 +47,7 @@ export function App() {
       {t === 'lane' && <LaneTray />}
       {t === 'build' && <BuildTray />}
       {t === 'note' && <NoteTray />}
+      {t === 'bot' && <BotTray />}
       {!t && g.finale && <Finale />}
       <Base />
       {g.menu && <Menu />}
@@ -57,10 +59,14 @@ export function App() {
 function Title() {
   const g = useGame();
   const [seed, setSeed] = useState('');
+  const [sure, setSure] = useState(false);
+  const t = seed.trim();
+  const typed = t === '' ? null : [...t].reduce((a, c) => (/^\d+$/.test(t) ? +t : (a * 31 + c.charCodeAt(0)) >>> 0), 7) >>> 0;
   const go = () => {
+    // There is one save, so a new network takes the place of the old one.
+    if (g.hasSave() && !sure) return setSure(true);
     wake();
-    const n = seed.trim() === '' ? Math.floor(Math.random() * 1e6) : [...seed.trim()].reduce((a, c) => (/^\d+$/.test(seed.trim()) ? +seed.trim() : (a * 31 + c.charCodeAt(0)) >>> 0), 7);
-    g.start(n >>> 0);
+    g.start(typed ?? Math.floor(Math.random() * 1e6));
   };
   return (
     <div class="title">
@@ -74,13 +80,17 @@ function Title() {
             </button>
           )}
           <button class={g.hasSave() ? 'pl' : 'go'} onClick={go}>
-            New network
+            {sure ? 'Replace the saved one' : 'New network'}
           </button>
           <label class="seed">
             Region seed
             <input value={seed} placeholder="random" maxLength={18} onInput={(e) => setSeed((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
           </label>
         </div>
+        <button class="botplay" onClick={() => (wake(), g.watchBot(typed))}>
+          <b>{g.hasSave('bot') && typed === null ? 'Go back to the bot' : 'Watch a bot play'}</b>
+          <span>It builds a network of its own and says why it does what it does. It keeps going behind other tabs, and you can take over at any time.</span>
+        </button>
         <p class="legal">Unofficial, non-commercial fan project. Not affiliated with or endorsed by Kojima Productions or the rights holders. Art, robots, interface, sound and writing are original.</p>
       </div>
     </div>
@@ -120,6 +130,14 @@ function Top() {
             {v ? `${v}x` : 'II'}
           </button>
         ))}
+      </div>
+      <div class="who" role="group" aria-label="Who plays">
+        <button class={g.botOn ? '' : 'on'} title="You run this network (X)" onClick={() => g.botOn && g.toggleBot()}>
+          You
+        </button>
+        <button class={g.botOn ? 'on' : ''} title="A bot runs this network until you take over (X)" onClick={() => !g.botOn && g.toggleBot()}>
+          Bot
+        </button>
       </div>
       <div class="goods">
         <span class="cap">
@@ -339,6 +357,7 @@ function Menu() {
           Back to the map
         </button>
         <button onClick={() => g.save(false)}>Save now</button>
+        {g.slot === 'bot' && <button onClick={() => g.watchBot(Math.floor(Math.random() * 1e6))}>Give the bot a new region</button>}
         <button onClick={() => ((g.help = true), (g.menu = false), g.poke())}>How it works</button>
         <button onClick={() => ((g.sound = !g.sound), wake(), g.savePrefs(), g.poke())}>Sound: {g.sound ? 'on' : 'off'}</button>
         <button onClick={() => ((g.music = !g.music), g.savePrefs(), g.poke())}>Music: {g.music ? 'on' : 'off'}</button>
@@ -362,7 +381,7 @@ const HELP: [string, string][] = [
 ];
 const KEYS: [string, string][] = [
   ['Space', 'pause'], ['1 to 4', 'speed'], ['N', 'next thing that needs you'], ['Esc', 'back out'], ['Enter', 'send or confirm'], ['Backspace', 'take back a waypoint'],
-  ['O F T L', 'orders, fleet, standing, log'], ['B', 'build'], ['R G H', 'lane, generator, shelter'], ['P J', 'road, bridge'], ['C K', 'centre, track'], ['E', 'send supplies'], ['V', 'follow a robot'], ['W A S D', 'move the map'],
+  ['O F T L', 'orders, fleet, standing, log'], ['B', 'build'], ['R G H', 'lane, generator, shelter'], ['P J', 'road, bridge'], ['C K', 'centre, track'], ['E', 'send supplies'], ['V', 'follow a robot'], ['W A S D', 'move the map'], ['X', 'hand over to the bot, or take over'],
 ];
 function Help() {
   const shut = () => ((game.help = false), game.poke());

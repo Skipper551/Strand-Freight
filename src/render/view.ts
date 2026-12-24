@@ -123,7 +123,18 @@ export class View {
     }
     const led = g.follow ? (sim.robot(g.follow) ?? sim.train(g.follow)) : null;
     if (led) g.camTo = { x: led.x + (g.sel ? 186 / g.cam.z : 0), y: led.y, z: g.camTo?.z };
-    if (g.camTo) {
+    if (g.camTo?.ms) {
+      const to = g.camTo;
+      const from = (to.from ??= { ...g.cam, t: now });
+      const u = Math.min(1, (now - from.t) / to.ms!);
+      const e = u * u * (3 - 2 * u);
+      const far = Math.min(1, Math.hypot(to.x - from.x, to.y - from.y) / 130);
+      g.cam.x = from.x + (to.x - from.x) * e;
+      g.cam.y = from.y + (to.y - from.y) * e;
+      // Long ways are looked at from a little higher up.
+      g.cam.z = Math.max(this.minZoom(), from.z * Math.pow((to.z ?? from.z) / from.z, e) * (1 - 0.4 * far * Math.sin(Math.PI * e)));
+      if (u >= 1) g.camTo = null;
+    } else if (g.camTo) {
       const k = 1 - Math.exp(-dt * 6);
       const z = g.camTo.z ?? g.cam.z;
       g.cam.x += (g.camTo.x - g.cam.x) * k;

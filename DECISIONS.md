@@ -110,3 +110,14 @@ Newest last. Each entry is a call made without asking, and why.
     now check that rising ceiling; they had the old fixed one.
 58. **Places win a click over vehicles standing on them.** A stranded robot there is reached through its alert.
 59. **The game waits while the menu or the help is open,** and keys do nothing behind them.
+60. **A bot can play,** asked for by the user as a bonus once the game is done. It uses the same commands a player does
+    and has no goods, speed or knowledge a player lacks. "Watch a bot play" on the title screen gives it a network of its
+    own, saved apart from yours. The You and Bot switch (X) hands over the network you are in. It removes nothing of
+    yours, and what it built stays when you take over.
+61. **It says what it does and why** on a card, and the view glides to its latest move. In quiet spells it shows robots
+    under way, building sites, trains and the whole region. Touch the map and the view is yours for 12 seconds.
+62. **It keeps playing behind other tabs.** A small worker keeps time there, because browsers stop drawing hidden pages.
+    A network you play yourself still waits for you.
+63. **The bot only leads a lane around MULEs when no safe way exists yet.** A 30-day network now has 19 lanes, not 34,
+    and delivers more.
+64. **A new network asks before it replaces the saved one,** with a second click on the same button.

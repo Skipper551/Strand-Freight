@@ -18,8 +18,8 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 - Playtest of stage 5 and the new interface: done, its findings fixed (decisions 50 to 59), with five notes from the user.
 - Stage 6: robot drawing, sound, music, the light when places join and the card for the last one are in (decisions 46 to
   49). Left: polish and a playtest of this stage.
-- Stage 7 (a bot plays the network while you watch), asked for by the user: last. The bot itself is in src/sim/bot.ts
-  with its memory in the save; what is missing is the switch, the view that follows it and the title screen entry.
+- Stage 7 (a bot plays the network while you watch), asked for by the user: built and tested (decisions 60 to 63). The
+  bot is src/sim/bot.ts, its card src/ui/bot.tsx, the view that follows it src/ui/tour.ts. Left: its playtest.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 
 ## How to check things
