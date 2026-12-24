@@ -18,10 +18,13 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 - Interface rebuild, asked for by the user: done (decisions 41 to 46). docs/interface.md is the proposal it follows.
   Panels are in src/ui, one file each. The frame is src/ui/app.tsx, and src/game.ts decides what is open.
 - Playtest of stage 5 and the new interface: done, its findings fixed (decisions 50 to 59), with five notes from the user.
-- Stage 6: robot drawing, sound, music, the light when places join and the card for the last one are in (decisions 46 to
-  49). Left: polish and a playtest of this stage.
-- Stage 7 (a bot plays the network while you watch), asked for by the user: built and tested (decisions 60 to 63). The
-  bot is src/sim/bot.ts, its card src/ui/bot.tsx, the view that follows it src/ui/tour.ts. Left: its playtest.
+- Stage 6 (robot drawing, sound, music, joining, the last card, polish): done and playtested, findings fixed (decisions
+  46 to 49 and 65 to 70).
+- Stage 7 (a bot plays the network while you watch), asked for by the user: done and playtested, findings fixed
+  (decisions 60 to 63, 72 and 73). The bot is src/sim/bot.ts, its card src/ui/bot.tsx, the view that follows it
+  src/ui/tour.ts.
+- Version 2, asked for by the user: a fresh agent reviews the whole game from top to bottom, then whatever holds it back
+  most is reworked, most important first. The review is under way. Nothing is reworked yet.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 
 ## How to check things
