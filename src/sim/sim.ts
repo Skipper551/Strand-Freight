@@ -1,3 +1,4 @@
+import { DAY, TICKS_PER_MIN } from './const';
 import { BASE_RATE, buildGraph, GEN_RADIUS, SITE_REACH, type Graph } from './graph';
 import { GOODS, type GoodId, type Stock } from './goods';
 import { laneGeo, type LaneGeo } from './lanes';
@@ -11,8 +12,7 @@ import { autoDispatch } from './dispatch';
 import { buildTick } from './build';
 import { ROBOTS, batteryCap } from './robotTypes';
 
-export const TICKS_PER_MIN = 10;
-export const DAY = 1440;
+export { DAY, TICKS_PER_MIN };
 
 export interface Node {
   id: string;

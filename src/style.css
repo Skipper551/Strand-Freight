@@ -179,3 +179,6 @@ h1 { font-size: clamp(54px, 9vw, 116px); font-weight: 600; line-height: 0.95; le
 .sheet pre { white-space: pre-wrap; font: 12px var(--mono); color: var(--dim); }
 dl { display: grid; grid-template-columns: 90px 1fr; gap: 10px 14px; margin: 6px 0 12px; }
 dt { font-weight: 600; color: var(--net); }
+
+.so .acts { flex-wrap: nowrap; gap: 5px; }
+.so .acts button { padding: 2px 7px; white-space: nowrap; }

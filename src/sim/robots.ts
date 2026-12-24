@@ -3,7 +3,8 @@ import { cellInfo, findPath, GEN_RATE, spanCost, toCharger, type PathResult, typ
 import { GOODS, kgOf } from './goods';
 import { stepCost } from './move';
 import { batteryCap, payload, ROBOTS } from './robotTypes';
-import { TICKS_PER_MIN, type Sim } from './sim';
+import { TICKS_PER_MIN } from './const';
+import type { Sim } from './sim';
 import { Ground } from './terrain';
 import type { Job, Leg, Robot } from './types';
 import { cautionOf } from './dispatch';
