@@ -4,7 +4,9 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 
 ## Where things stand
 
-- Pages is live at https://skipper551.github.io/Strand-Freight/ and redeploys on every push to main.
+- The user likes version 1 as it is, so https://skipper551.github.io/Strand-Freight/ is always built from commit 02e5dc3
+  and never changes. Everything on main since then is version 2, at https://skipper551.github.io/Strand-Freight/v2/, and
+  redeploys on every push. The two keep separate saves (see .github/workflows/deploy.yml and KEYS in src/game.ts).
 - Stage 1 (map, robots, routes, deliveries, economy, power): done and playtested.
 - Stage 2 (standing orders, fleet groups, alerts): done and playtested.
 - Lanes are made by clicking waypoints and the game routes between them. The user asked for this in place of

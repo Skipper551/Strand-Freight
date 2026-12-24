@@ -31,7 +31,8 @@ function sight(view: View): [number, number, number] | null {
     case 4:
       return spot(any(s.places.filter((p) => p.joined)), 11);
     default: {
-      const on = s.places.filter((p) => p.joined);
+      // All it looks after so far, and at first that is more than the places that have joined.
+      const on = s.places.filter((p) => p.joined || s.bot!.linked.includes(p.id));
       const mid = (k: 'x' | 'y') => (Math.min(...on.map((p) => p[k])) + Math.max(...on.map((p) => p[k]))) / 2;
       return [mid('x'), mid('y'), Math.max(view.minZoom(), 5)];
     }
@@ -43,7 +44,7 @@ export function tour(view: View, now: number) {
   const g = game;
   if (!g.botOn) return;
   // Nobody may be here to close the last card.
-  if (g.finale && now - g.finaleAt > 20000) (g.finale = false), g.setSpeed(3);
+  if (g.finale && now - g.finaleAt > 20000) g.endFinale();
   if (!g.tour || g.speed === 0 || g.finale || g.menu || g.help || g.sel || g.tab || g.follow || g.tray() !== 'bot' || now - g.touchedAt < 12000) return;
   if (now - since < 7000) return;
   const last = g.sim.s.bot!.said.at(-1);

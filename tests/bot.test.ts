@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { drawLane, newGame, run } from '../scripts/botlib';
 import { addGroup, addStanding, setGroup } from '../src/sim/commands';
-import { Builder, setBot } from '../src/sim/bot';
+import { Builder, mind, setBot } from '../src/sim/bot';
 import { deserialize, serialize } from '../src/sim/save';
 
 describe('the bot', () => {
@@ -54,5 +54,56 @@ describe('the bot', () => {
     run(twin, 1.5, () => other.act());
     expect(twin.s.bot).toEqual(sim.s.bot);
     expect(twin.s.robots).toEqual(sim.s.robots);
+  });
+
+  test('it announces every place that joins, and is never without something to say', () => {
+    const sim = newGame(1);
+    setBot(sim, true);
+    const bot = new Builder(sim);
+    const news: string[] = [];
+    const say = bot.say.bind(bot);
+    bot.say = (text, why, at) => (news.push(`${text}. ${why}`), say(text, why, at));
+    run(sim, 6, () => {
+      bot.act();
+      expect(mind(sim)).toMatch(/\w.*\.$/);
+    });
+    const joined = sim.s.places.filter((p) => p.joined && !p.dc && p.id !== 'p0');
+    expect(joined.length).toBeGreaterThan(2);
+    for (const p of joined) expect(news.filter((t) => t.startsWith(`${p.name} joined the network`))).toHaveLength(1);
+    // Every move has a reason.
+    expect(news.filter((t) => t.endsWith('. '))).toEqual([]);
+    expect(news.join(' ')).not.toMatch(/\b1 (provisions|textiles|metals|resins|ceramics|power cells|machine parts|electronics)\b|\ba 8\./);
+  });
+
+  test('it points at the camp that is on the lane it leads around', () => {
+    const sim = newGame(1);
+    setBot(sim, true);
+    const bot = new Builder(sim);
+    let seen = 0;
+    const say = bot.say.bind(bot);
+    bot.say = (text, why, at) => {
+      const m = /^Led a lane around the MULEs on (.*)$/.exec(text);
+      if (m && at) {
+        seen++;
+        const near = sim.s.lanes.filter((l) => l.name === m[1]).some((l) => l.pts.some((x, i) => i % 2 === 0 && Math.hypot(x - at.x, l.pts[i + 1] - at.y) < 25));
+        expect(near).toBe(true);
+      }
+      say(text, why, at);
+    };
+    run(sim, 10, () => bot.act());
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  test('it adds no robots while many have nothing to do', () => {
+    const sim = newGame(1);
+    setBot(sim, true);
+    const bot = new Builder(sim);
+    Object.assign(sim.place('p0')!.stock, { parts: 200, cells: 200, metals: 200, electronics: 200 });
+    const r = sim.s.robots[0];
+    for (let i = 0; i < 9; i++) sim.s.robots.push({ ...structuredClone(r), id: `x${i}`, name: `X-${i}` });
+    sim.s.stats.delivered = 5000;
+    const n = sim.s.robots.length;
+    (bot as unknown as { robots(): void }).robots();
+    expect(sim.s.robots.length + sim.place('p0')!.yard.length).toBe(n);
   });
 });

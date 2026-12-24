@@ -324,7 +324,7 @@ export function limits(sim: Sim, p: Place): Limit[] {
     const n = Math.max(1, Math.ceil(Math.max(here, f?.queue ?? 0) * 0.6));
     out.push({
       mod, now: Math.max(here, f?.queue ?? 0),
-      text: `${p[mod]} ${p[mod] === 1 ? MODS[mod].name.toLowerCase() : MODS[mod].many} cannot keep up with ${what}. ${here} waiting now, ${(f?.queue ?? 0).toFixed(1)} on average`,
+      text: `${p[mod]} ${p[mod] === 1 ? MODS[mod].name.toLowerCase() : MODS[mod].many} cannot keep up with ${what}. ${here} waiting now${(f?.queue ?? 0) >= 0.1 ? `, ${(f?.queue ?? 0).toFixed(1)} on average` : ''}`,
       fix: p.dc ? `Add ${n} more, or send fewer, fuller loads` : mod === 'docks' ? 'Send fuller loads, or pass goods through a distribution centre' : 'A generator or a distribution centre on the way in would take the strain',
     });
   };

@@ -346,6 +346,8 @@ export interface BotState {
   orders: string[];
   /** its latest moves, newest last */
   said: { t: number; text: string; why: string; x?: number; y?: number }[];
+  /** the last day it summed up */
+  told?: number;
 }
 export interface State {
   bot?: BotState;

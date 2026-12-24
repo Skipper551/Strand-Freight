@@ -16,7 +16,7 @@ for (let i = 0; i < 120; i++) {
   try { await page.goto(`http://localhost:${port}/`); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
 }
 if (file !== '-') {
-  await page.evaluate(([t]) => localStorage.setItem('strand-freight.save', t), [readFileSync(file, 'utf8')]);
+  await page.evaluate(([t]) => localStorage.setItem('strand-freight-2.save', t), [readFileSync(file, 'utf8')]);
   await page.reload();
 }
 await page.waitForTimeout(900);

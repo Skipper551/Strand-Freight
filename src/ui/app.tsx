@@ -60,12 +60,12 @@ export function App() {
 function Title() {
   const g = useGame();
   const [seed, setSeed] = useState('');
-  const [sure, setSure] = useState(false);
+  const [sure, setSure] = useState<'' | 'mine' | 'bot'>('');
   const t = seed.trim();
   const typed = t === '' ? null : [...t].reduce((a, c) => (/^\d+$/.test(t) ? +t : (a * 31 + c.charCodeAt(0)) >>> 0), 7) >>> 0;
   const go = () => {
     // There is one save, so a new network takes the place of the old one.
-    if (g.hasSave() && !sure) return setSure(true);
+    if (g.hasSave() && sure !== 'mine') return setSure('mine');
     wake();
     g.start(typed ?? Math.floor(Math.random() * 1e6));
   };
@@ -81,17 +81,26 @@ function Title() {
             </button>
           )}
           <button class={g.hasSave() ? 'pl' : 'go'} onClick={go}>
-            {sure ? 'Replace the saved one' : 'New network'}
+            {sure === 'mine' ? 'Replace the saved one' : 'New network'}
           </button>
           <label class="seed">
             Region seed
             <input value={seed} placeholder="random" maxLength={18} onInput={(e) => setSeed((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
           </label>
         </div>
-        <button class="botplay" onClick={() => (wake(), g.watchBot(typed))}>
-          <b>{g.hasSave('bot') && typed === null ? 'Go back to the bot' : 'Watch a bot play'}</b>
+        {g.hasOld() && (
+          <button class="botplay" onClick={() => (wake(), g.bringOver())}>
+            <b>Bring your network over from version 1</b>
+            <span>It makes a copy. The network in version 1 stays as it is.</span>
+          </button>
+        )}
+        <button class="botplay" onClick={() => (typed !== null && g.hasSave('bot') && sure !== 'bot' ? setSure('bot') : (wake(), g.watchBot(typed)))}>
+          <b>{typed !== null && g.hasSave('bot') ? (sure === 'bot' ? 'Replace the network the bot has' : 'Watch a bot play this region') : g.hasSave('bot') ? 'Go back to the bot' : 'Watch a bot play'}</b>
           <span>It builds a network of its own and says why it does what it does. It keeps going behind other tabs, and you can take over at any time.</span>
         </button>
+        <p class="legal">
+          This is version 2. <a href="../">Version 1</a> is still there, with saved networks of its own.
+        </p>
         <p class="legal">Unofficial, non-commercial fan project. Not affiliated with or endorsed by Kojima Productions or the rights holders. Art, robots, interface, sound and writing are original.</p>
       </div>
     </div>
@@ -352,7 +361,7 @@ function Finale() {
           { v: String(s.robots.length), k: 'robots' },
         ]}
       />
-      <button class="go big" onClick={() => ((g.finale = false), g.poke())}>
+      <button class="go big" onClick={() => g.endFinale()}>
         Keep it running <Key k="Enter" />
       </button>
     </section>
@@ -363,6 +372,7 @@ function Finale() {
 
 function Menu() {
   const g = game;
+  const [sure, setSure] = useState(false);
   const s = g.sim.s;
   const joined = s.places.filter((p) => p.joined && !p.dc);
   const trust = joined.reduce((a, p) => a + p.trust, 0) / Math.max(1, joined.length);
@@ -378,7 +388,7 @@ function Menu() {
           Back to the map
         </button>
         <button onClick={() => g.save(false)}>Save now</button>
-        {g.slot === 'bot' && <button onClick={() => g.watchBot(Math.floor(Math.random() * 1e6))}>Give the bot a new region</button>}
+        {g.slot === 'bot' && <button onClick={() => (sure ? g.watchBot(Math.floor(Math.random() * 1e6)) : setSure(true))}>{sure ? 'Replace this network' : 'Give the bot a new region'}</button>}
         <button onClick={() => ((g.help = true), (g.menu = false), g.poke())}>How it works</button>
         <button onClick={() => ((g.sound = !g.sound), wake(), g.savePrefs(), g.poke())}>Sound: {g.sound ? 'on' : 'off'}</button>
         <button onClick={() => ((g.music = !g.music), g.savePrefs(), g.poke())}>Music: {g.music ? 'on' : 'off'}</button>

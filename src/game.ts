@@ -58,8 +58,10 @@ export interface Stroke {
 
 /** Your network and the one a bot started are kept apart, so watching never costs you anything. */
 export type Slot = 'mine' | 'bot';
-const KEYS: Record<Slot, string> = { mine: 'strand-freight.save', bot: 'strand-freight.bot' };
-const PREFS = 'strand-freight.prefs';
+// Version 1 lives on the same site and has its own saves under other names. This version only ever reads those.
+const KEYS: Record<Slot, string> = { mine: 'strand-freight-2.save', bot: 'strand-freight-2.bot' };
+const PREFS = 'strand-freight-2.prefs';
+const FIRST_VERSION = 'strand-freight.save';
 export const SPEEDS = [0, 1, 3, 8, 20];
 
 class Game {
@@ -124,6 +126,13 @@ class Game {
   /** whether the view goes along with what the bot does */
   tour = true;
   finaleAt = 0;
+  /** how fast things ran before the last card slowed them down */
+  private finaleSpeed = 1;
+  endFinale() {
+    this.finale = false;
+    if (this.speed === 1 && this.finaleSpeed > 1) this.setSpeed(this.finaleSpeed);
+    this.poke();
+  }
   private bot: Builder | null = null;
   introAt = 0;
   storageOk = true;
@@ -190,6 +199,22 @@ class Game {
       return false;
     }
   }
+  /** A network saved in version 1 that can be copied here. The original stays as it is. */
+  hasOld() {
+    try {
+      return !this.hasSave() && !!localStorage.getItem(FIRST_VERSION);
+    } catch {
+      return false;
+    }
+  }
+  bringOver() {
+    try {
+      localStorage.setItem(KEYS.mine, localStorage.getItem(FIRST_VERSION)!);
+    } catch {
+      return this.say('This browser does not let the game save anything', 'bad');
+    }
+    this.load();
+  }
   start(seed: number, slot: Slot = 'mine') {
     this.enter(newGame(seed), slot);
     this.speed = 1;
@@ -255,15 +280,16 @@ class Game {
     this.poke();
   }
 
-  /** The last place has joined: step back to see the whole network, and show what it took. */
   /** Good news shown large for a few seconds. */
   moment: { title: string; text: string; at: number } | null = null;
   tell(title: string, text: string) {
     this.moment = { title, text, at: performance.now() };
     this.poke();
   }
+  /** The last place has joined: step back to see the whole network, and show what it took. */
   celebrate() {
     this.finale = true;
+    this.finaleSpeed = this.speed;
     this.finaleAt = performance.now();
     this.sel = null;
     this.tab = null;
@@ -321,7 +347,7 @@ class Game {
     if (this.draft) return 'send';
     if (this.tool === 'draw' || this.tool === 'edit') return 'lane';
     if (this.tool === 'connect' || this.tool === 'target') return 'note';
-    return this.building || this.tool !== 'none' ? 'build' : this.botOn && !this.finale ? 'bot' : null;
+    return this.building || this.tool !== 'none' ? 'build' : this.botOn && !this.finale && !this.sel ? 'bot' : null;
   }
   /** the one good the list of orders is about, or all of them */
   ordersOf: GoodId | null = null;
@@ -861,7 +887,7 @@ class Game {
   }
   /** Steps back out of whatever is open, one thing at a time. */
   back() {
-    if (this.finale) this.finale = false;
+    if (this.finale) this.endFinale();
     else if (this.menu || this.help) this.menu = this.help = false;
     else if (this.stroke && !this.rejoin && (this.stroke.ways.length || !this.draft)) return this.undoStroke();
     else if (this.draft) return this.closeDraft();
@@ -882,7 +908,7 @@ class Game {
   }
   /** The main button of whatever is open. */
   confirm() {
-    if (this.finale) (this.finale = false), this.poke();
+    if (this.finale) this.endFinale();
     else if (this.rejoin) this.takeDetour();
     else if (this.draft) this.send();
     else if (this.soDraft) this.confirmStanding();

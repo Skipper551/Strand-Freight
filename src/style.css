@@ -431,6 +431,9 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .last b { font-size: var(--t3); line-height: 26px; font-weight: 400; }
 .last span { grid-column: 1 / 3; color: var(--dim); line-height: 19px; }
 .last:not(:disabled):hover b, .past button:not(:disabled):hover { color: var(--ice); }
+.mind { display: grid; grid-template-columns: 124px 1fr; border-top: 1px solid var(--hair); padding: 6px 0; font-size: var(--t1); line-height: 18px; min-height: 48px; }
+.mind em { font: 400 var(--t1)/18px var(--mono); color: var(--ice); }
+.mind span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .past { border-top: 1px solid var(--hair); padding-top: 6px; }
 .past.all { max-height: 230px; overflow: auto; }
 .past button { display: block; width: 100%; height: 24px; font-size: var(--t1); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -522,3 +525,7 @@ dd { color: var(--dim); line-height: 19px; }
   .go.big { margin-top: 6px; height: 42px; }
   .tray p.big { font-size: var(--t2); line-height: 21px; }
 }
+.legal + .legal { margin-top: 8px; }
+.legal a { color: var(--bone); }
+.legal a:hover { color: var(--ice); }
+.botplay + .botplay { margin-top: 10px; }

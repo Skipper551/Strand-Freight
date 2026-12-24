@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
+import { mind } from '../sim/bot';
 import { clock, Key } from './bits';
 
 const when = (t: number) => `Day ${Math.floor(t / 1440) + 1}, ${clock(t)}`;
@@ -42,8 +43,12 @@ export function BotTray() {
           <span>Its first moves come within the hour.</span>
         </p>
       )}
+      <p class="mind">
+        <em>Right now</em>
+        <span>{mind(g.sim)}</span>
+      </p>
       <div class={`past ${all ? 'all' : ''}`}>
-        {past.slice(0, all ? 30 : 2).map((m) => (
+        {past.slice(0, all ? 30 : 1).map((m) => (
           <button key={`${m.t}${m.text}`} title={m.why} disabled={m.x === undefined} onClick={() => look(m)}>
             <em>{when(m.t)}</em>
             {m.text}

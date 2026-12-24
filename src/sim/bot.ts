@@ -1,5 +1,9 @@
 import { extend, limits, placeCentre } from './centre';
-import { GOODS, type GoodId } from './goods';
+import { amount, GOODS, type GoodId } from './goods';
+import { flows, verdict } from './flow';
+import { defOf } from './places';
+import { isFree } from './robots';
+import { campReach } from './wild';
 import { addGroup, addLane, addStanding, removeLane, removeStanding, assemble, buildAt, knows, sendHaul, setGroup, snapTo } from './commands';
 import { pack, planTrip, tripTime } from './dispatch';
 import { batteryCap } from './robotTypes';
@@ -11,7 +15,7 @@ import { resample } from './lanes';
 import { robotCost, routeThrough } from './route';
 import type { Sim } from './sim';
 import { W } from './terrain';
-import type { BotState, Lane, Place, RobotType } from './types';
+import type { BotState, Camp, Lane, Place, RobotType } from './types';
 
 export function drawLane(sim: Sim, a: { x: number; y: number }, b: { x: number; y: number }, type: RobotType = 'light'): Lane | null {
   let p: ReturnType<typeof routeThrough> = null;
@@ -85,13 +89,50 @@ function takeStock(sim: Sim): BotState {
   return { on: false, group: group?.id ?? '', linked: sim.s.places.filter((p) => p.joined || seen.has(p.id)).map((p) => p.id), done: [], orders: [], said: [] };
 }
 
+/** "a 5.1 km" but "an 8.2 km". */
+const aKm = (km: number) => `${/^(8|11|18)/.test(km.toFixed(1)) ? 'an' : 'a'} ${km.toFixed(1)} km`;
+/** "Textiles are" but "Medicine is". */
+const be = (g: GoodId, one: string, more: string) => `${GOODS[g].name} ${GOODS[g].many ? more : one}`;
+const names = (l: string[]) => (l.length < 2 ? (l[0] ?? '') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
+const share = (s: { need: Partial<Record<GoodId, number>>; got: Partial<Record<GoodId, number>> }) => {
+  const sum = (o: Partial<Record<GoodId, number>>) => Object.values(o).reduce((a, b) => a + (b ?? 0), 0);
+  return `${Math.floor(sum(s.got))} of ${sum(s.need)} crates have arrived`;
+};
+
+/** What the bot is waiting for or keeping an eye on. Its moves can be hours apart, and this fills the time between them. */
+export function mind(sim: Sim): string {
+  const { s } = sim;
+  const out: string[] = [];
+  const site = s.structs.filter((q) => q.state !== 'done').sort((a, b) => a.born - b.born)[0];
+  if (site) out.push(site.halted ? `${site.name} has to wait. ${site.halted}.` : site.state === 'build' ? `A crew is building ${site.name}, ${Math.round(site.progress * 100)}% done.` : `Waiting for materials at ${site.name}: ${share(site)}.`);
+  for (const p of s.places)
+    if (!p.joined && !p.dc && s.bot!.linked.includes(p.id)) out.push(`Winning over ${p.name}: trust ${Math.floor(p.trust)} of ${defOf(p.key).joinAt}.`);
+  const dry = flows(sim).filter((f) => f.used > 0).sort((a, b) => a.days - b.days)[0];
+  if (dry && dry.days < 1) {
+    const v = verdict(sim, dry);
+    if (v.tone !== 'ok') out.push(`${dry.days < 0.3 ? be(dry.good, 'is nearly gone', 'are nearly gone') : be(dry.good, 'is short', 'are short')}. ${v.head} ${v.text}`.trim());
+  }
+  const free = s.robots.filter(isFree).length;
+  if (free > idleLimit(sim)) out.push(`${free} robots are free, so it assembles no more for now.`);
+  const train = s.trains.filter((t) => !t.at && t.cargo.length).sort((a, b) => a.s - b.s)[0];
+  const line = train && sim.rail(train.line);
+  if (line) out.push(`${train.name} is on its way to ${sim.nameOf(train.dir > 0 ? line.b : line.a)} with ${train.cargo.reduce((n, c) => n + c.qty, 0)} crates.`);
+  const wet = s.robots.filter((r) => r.state === 'shelter').length;
+  const on = s.robots.filter((r) => r.cargo.length).length;
+  if (on > 1) out.push(`${on} robots are carrying goods${wet ? `, and ${wet} of all robots wait${wet === 1 ? 's' : ''} out timefall in a shelter` : ''}.`);
+  if (!out.length) out.push('Waiting for robots to come back.');
+  return out[Math.floor(sim.min / 120) % out.length];
+}
+/** More free robots than this means there is not enough work for another one. */
+const idleLimit = (sim: Sim) => Math.max(6, sim.s.robots.length * 0.25);
+
 /** Hands the network to the bot, or back. It learns what stands here now, and keeps what it knew. */
 export function setBot(sim: Sim, on: boolean) {
   const old = sim.s.bot;
   if (on) {
     const now = takeStock(sim);
     // What already stands is no news of its own.
-    const had = [...sim.s.places.filter((p) => p.dc).map((p) => `open ${p.id}`), ...sim.s.rails.filter((r) => isOpen(sim, r)).map((r) => `had ${r.id}`)];
+    const had = [...sim.s.places.filter((p) => p.dc).map((p) => `open ${p.id}`), ...sim.s.places.filter((p) => p.joined).map((p) => `had ${p.id}`), ...sim.s.rails.filter((r) => isOpen(sim, r)).map((r) => `had ${r.id}`)];
     sim.s.bot = { ...now, group: sim.s.groups.some((g) => g.id === old?.group) ? old!.group : now.group, linked: [...new Set([...(old?.linked ?? []), ...now.linked])], done: [...new Set([...(old?.done ?? []), ...had])], orders: old?.orders ?? [], said: old?.said ?? [] };
     // Somebody has to bring materials to building sites.
     const g = sim.s.groups.find((q) => q.id === sim.s.bot!.group);
@@ -134,7 +175,60 @@ export class Builder {
     this.extendCentres();
     this.trade();
     this.robots();
-    void (this.reach() || (this.build && ((this.centres && this.centre()) || this.track() || this.trains() || this.paveOne())) || this.goAround());
+    // A place that joins is the best news there is, so nothing else is said over it.
+    if (this.joins()) return;
+    void (this.reach() || (this.build && ((this.centres && this.centre()) || this.track() || this.trains() || this.shelter() || this.paveOne())) || this.goAround() || this.sumUp());
+  }
+
+  private joins(): boolean {
+    const { sim } = this;
+    let news = false;
+    const all = sim.s.places.filter((p) => !p.dc);
+    for (const p of all) {
+      if (p.id === 'p0' || !p.joined || !this.once(`had ${p.id}`) || sim.min - (sim.s.milestones[p.key] ?? 0) > 120) continue;
+      const makes = (Object.keys(defOf(p.key).makes) as GoodId[]).map((g) => GOODS[g].name.toLowerCase());
+      this.say(`${p.name} joined the network`, `${all.filter((q) => q.joined).length} of ${all.length} places are in. ${p.kind === 'city' ? 'It is a base with robots of its own now' : `Robots can collect its ${makes.join(' and ')} from now on`}`, p);
+      news = true;
+    }
+    return news;
+  }
+
+  /** Once a day, when nothing else happened for a while: how the network did. */
+  private sumUp(): boolean {
+    const { sim, me } = this;
+    const days = sim.s.stats.days;
+    const [was, now] = days.slice(-2);
+    const last = me.said.at(-1);
+    if (!now || me.told === now.day || (last && sim.min - last.t < 360)) return false;
+    me.told = now.day;
+    const n = now.delivered - was.delivered;
+    const old = was.delivered - (days.at(-3)?.delivered ?? 0);
+    const dry = flows(sim).filter((f) => f.used > 0).sort((a, b) => a.days - b.days)[0];
+    const change = Math.abs(n - old) < old * 0.05 ? 'About as many as the day before' : `${Math.abs(n - old)} ${n > old ? 'more' : 'fewer'} than the day before`;
+    this.say(`${n} crates delivered on day ${now.day}`, `${change}. ${dry.days < 1.5 ? `${be(dry.good, 'runs', 'run')} out first, at ${dry.users[0].p.name}` : 'Nothing is close to running out'}`, dry.users[0].p);
+    return true;
+  }
+
+  /** Puts a shelter on the busiest lane without one, so that goods timefall spoils can wait it out. */
+  private shelter(): boolean {
+    const { sim } = this;
+    const s = sim.s;
+    if (s.places.filter((p) => p.joined && !p.dc).length < 4 || s.structs.some((q) => q.state !== 'done')) return false;
+    if (Math.max(...s.places.map((p) => (p.joined ? (p.stock.ceramics ?? 0) : 0))) < 40) return false;
+    const busy = this.traffic();
+    const l = s.lanes.filter((q) => !q.retired && (busy.get(q.id) ?? 0) >= 3 && !this.me.done.includes(`roof ${q.id}`)).sort((a, b) => busy.get(b.id)! - busy.get(a.id)!)[0];
+    if (!l || !this.once(`roof ${l.id}`)) return false;
+    const i = Math.floor(l.pts.length / 4) * 2;
+    const at = { x: l.pts[i], y: l.pts[i + 1] };
+    if (s.structs.some((q) => q.kind === 'shelter' && Math.hypot(q.x - at.x, q.y - at.y) < 60) || s.places.some((p) => Math.hypot(p.x - at.x, p.y - at.y) < 14) || buildAt(sim, 'shelter', at.x, at.y)) return false;
+    this.say(`Marked a shelter on ${l.name}`, `${busy.get(l.id)} robots are on this lane now. Those with goods that spoil can wait out timefall here`, at);
+    return true;
+  }
+  /** How many robots are on each lane. */
+  private traffic() {
+    const n = new Map<string, number>();
+    for (const r of this.sim.s.robots) if (!r.at && r.legs[0]) n.set(r.legs[0].lane, (n.get(r.legs[0].lane) ?? 0) + 1);
+    return n;
   }
 
   /** Each centre gets a crew of its own, sized by how many places it looks after. The rest work out of the cities. */
@@ -166,8 +260,8 @@ export class Builder {
   private reach(): boolean {
     const { sim, me } = this;
     const s = sim.s;
-    // A site that nobody has finished in three days does not hold everything else up.
-    if (s.structs.some((q) => q.state !== 'done' && sim.min - q.born < 4320) || s.places.some((p) => me.linked.includes(p.id) && !p.joined)) return false;
+    // A site that BTs keep a crew from, or that nobody has finished in three days, does not hold everything else up.
+    if (s.structs.some((q) => q.state !== 'done' && !q.halted && sim.min - q.born < 4320) || s.places.some((p) => me.linked.includes(p.id) && !p.joined)) return false;
     const next = s.places.filter((p) => !me.linked.includes(p.id)).sort((a, b) => this.near(a).d - this.near(b).d)[0];
     if (!next) return false;
     const from = this.near(next).p;
@@ -179,7 +273,7 @@ export class Builder {
     }
     powerLane(sim, l, 42);
     const n = s.structs.filter((q) => q.state !== 'done').length;
-    this.say(`Led a ${(l.pts.length / 20).toFixed(1)} km lane to ${next.name}`, n ? `It is the closest place still on its own. ${n} generator${n > 1 ? 's' : ''} beside the lane will keep robots charged` : 'It is the closest place still on its own', next);
+    this.say(`Led ${aKm(l.pts.length / 20)} lane to ${next.name}`, n ? `It is the closest place still on its own. ${n} generator${n > 1 ? 's' : ''} beside the lane will keep robots charged` : 'It is the closest place still on its own', next);
     return true;
   }
 
@@ -209,6 +303,8 @@ export class Builder {
       const by = s.places.filter((q) => q !== c && this.hub(q) === c).map((q) => q.name);
       this.say(`${c.name} takes over ${by.join(' and ') || 'its corner'}`, 'Goods wait close to where they are used, so robots walk far less', c);
     }
+    const feeds = new Map<Place, string[]>();
+    const pairs: [Place, Place][] = [];
     const crewOf = (id: string) => s.groups.find((q) => q.home === id)?.id ?? me.group;
     for (const a of s.places)
       for (const b of s.places) {
@@ -218,8 +314,15 @@ export class Builder {
         const o = addStanding(sim, a.id, b.id, crewOf(a.dc ? a.id : b.id));
         if (typeof o === 'string') continue;
         me.orders.push(o.id);
-        if (this.once(`trade ${a.id} ${b.id}`)) this.say(`${a.name} and ${b.name} now trade`, 'A standing order hauls whatever the two need from each other', b);
+        if (this.once(`trade ${a.id} ${b.id}`)) {
+          const fresh = [a, b].find((q) => !q.joined);
+          if (fresh) feeds.set(fresh, [...(feeds.get(fresh) ?? []), (fresh === a ? b : a).name]);
+          else pairs.push([a, b]);
+        }
       }
+    for (const [p, by] of feeds) this.say(`${names(by)} now suppl${by.length > 1 ? 'y' : 'ies'} ${p.name}`, `${by.length > 1 ? 'Standing orders keep' : 'A standing order keeps'} bringing what it needs, and every delivery adds to its trust`, p);
+    if (pairs.length === 1) this.say(`${pairs[0][0].name} and ${pairs[0][1].name} now trade`, 'A standing order hauls whatever the two need from each other', pairs[0][1]);
+    else if (pairs.length) this.say(`Set up ${pairs.length} standing orders`, `${names([...new Set(pairs.flat().map((p) => p.name))])} now send each other what they need`, pairs[0][1]);
   }
 
   /** New places are supplied by hand first. */
@@ -247,8 +350,8 @@ export class Builder {
         }
       }
       if (off.length) {
-        const who = off.length > 1 ? `${off.slice(0, -1).join(', ')} and ${off.at(-1)}` : off[0];
-        const what = (Object.entries(load) as [GoodId, number][]).sort((a, b) => b[1] - a[1]).map(([g, n]) => `${n} ${GOODS[g].name.toLowerCase()}`).join(', ');
+        const who = names(off);
+        const what = (Object.entries(load) as [GoodId, number][]).sort((a, b) => b[1] - a[1]).map(([g, n]) => amount(n, g)).join(', ');
         this.say(`${who} set off for ${p.name}`, `They carry ${what}. Deliveries win its trust, and with enough of it the place joins`.replace('They carry', off.length > 1 ? 'They carry' : 'It carries'), p);
       }
     }
@@ -270,9 +373,14 @@ export class Builder {
       for (let i = 0; i < l.pts.length; i += 2) n += sim.muleAt(Math.floor(l.pts[i + 1]) * W + Math.floor(l.pts[i])) * l.step;
       return n;
     };
+    const passes = (c: Camp, l: Lane) => {
+      const r = campReach(c) + 2;
+      for (let i = 0; i < l.pts.length; i += 2) if (Math.hypot(l.pts[i] - c.x, l.pts[i + 1] - c.y) < r) return true;
+      return false;
+    };
     for (const c of sim.s.wild.camps)
       for (const l of sim.s.lanes) {
-        if (l.retired || risk(l) <= 0.03 || !this.once(`camp ${c.id} ${Math.round(c.x)} ${l.name}`)) continue;
+        if (l.retired || !passes(c, l) || risk(l) <= 0.03 || !this.once(`camp ${c.id} ${Math.round(c.x)} ${l.name}`)) continue;
         // Another lane may already lead past them.
         const ends = sim.graph().stops.get(l.id)?.slice().sort((a, b) => a.i - b.i).map((a) => a.v) ?? [];
         const kit = { type: 'light' as const, spare: false, cover: false };
@@ -288,16 +396,17 @@ export class Builder {
     return false;
   }
 
-  /** Paves what is linked once ceramics pile up, one lane at a time. */
+  /** Paves what is linked once ceramics pile up, one lane at a time and the busiest first. */
   private paveOne(): boolean {
     const { sim } = this;
     const s = sim.s;
     const kiln = s.places.find((p) => p.key === 'kiln')!;
     if (!kiln.joined || (kiln.stock.ceramics ?? 0) <= 60 || s.structs.some((q) => q.kind === 'road' && q.state !== 'done')) return false;
-    const l = s.lanes.filter((q) => !q.retired).map((q) => ({ q, plan: planPave(sim, q, 0, q.pts.length / 2 - 1) })).filter((q) => q.plan.parts.length).sort((a, b) => a.plan.km - b.plan.km)[0];
+    const busy = this.traffic();
+    const l = s.lanes.filter((q) => !q.retired).map((q) => ({ q, plan: planPave(sim, q, 0, q.pts.length / 2 - 1) })).filter((q) => q.plan.parts.length && busy.get(q.q.id)).sort((a, b) => (busy.get(b.q.id) ?? 0) - (busy.get(a.q.id) ?? 0) || a.plan.km - b.plan.km)[0];
     if (!l || pave(sim, l.q.id, 0, l.q.pts.length / 2 - 1)) return false;
     const i = Math.floor(l.q.pts.length / 4) * 2;
-    this.say(`Paving ${l.plan.km.toFixed(1)} km of ${l.q.name}`, `${kiln.name} has ceramics to spare, and robots are faster on a road`, { x: l.q.pts[i], y: l.q.pts[i + 1] });
+    this.say(`Paving ${l.plan.km.toFixed(1)} km of ${l.q.name}`, `${busy.get(l.q.id)! > 1 ? `${busy.get(l.q.id)} robots are` : 'A robot is'} on it right now, and a road makes every trip faster. ${kiln.name} has ceramics to spare`, { x: l.q.pts[i], y: l.q.pts[i + 1] });
     return true;
   }
 
@@ -335,7 +444,7 @@ export class Builder {
         return true;
       }
       if (s.trains.filter((t) => t.line === r.id).length < 2 && !buildTrain(sim, r.id, r.a)) {
-        this.say(`Assembling a train for ${r.name}`, '', end);
+        this.say(`Assembling a train for ${r.name}`, s.trains.filter((t) => t.line === r.id).length > 1 ? 'A second one keeps goods moving while the first is at the far end' : 'The track is open, and one train carries what dozens of robots would', end);
         return true;
       }
     }
@@ -345,7 +454,7 @@ export class Builder {
   private robots() {
     const { sim } = this;
     const mix: RobotType[] = ['light', 'heavy', 'light', 'heavy', 'heavy'];
-    if (sim.s.robots.length >= sim.fleetCap()) return;
+    if (sim.s.robots.length >= sim.fleetCap() || sim.s.robots.filter(isFree).length > idleLimit(sim)) return;
     const t = mix[sim.s.robots.length % mix.length];
     for (const b of sim.cities()) if (!b.yard.length && (b.stock.parts ?? 0) > 8 && !assemble(sim, b.id, t)) break;
   }

@@ -132,3 +132,9 @@ Newest last. Each entry is a call made without asking, and why.
 69. **Trains on one line keep 800 m apart,** and one waits at the station until the last is clear. A train set to leave
     when full no longer goes with a handful of crates after three hours; it waits for a quarter load, or half a day.
 70. **Of two names that would cover each other, only the bigger place's is drawn** until there is room or it is pointed at.
+71. **Version 1 is frozen and version 2 has its own address,** asked for by the user, who likes the first one as it is. The
+    old address is always built from one commit. Version 2 is at /v2/ with saves under other names, and can copy a
+    network over from version 1 without touching the original.
+72. **The bot says what it waits for between its moves,** announces every place that joins, and sums up each day. It
+    used to go silent for up to eleven minutes. It stops adding robots when a quarter of them are free.
+73. **The bot marks shelters on busy lanes,** and paves only lanes somebody walks.

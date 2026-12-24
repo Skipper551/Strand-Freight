@@ -26,10 +26,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Version 1 keeps its address and never changes: it is always built from this one commit.
+      # Everything newer is version 2 and goes to /v2/.
+      - uses: actions/checkout@v4
+        with:
+          ref: 02e5dc375488f0ecaf49fa39423dd260661ab6b6
+          path: v1
+      - run: npm ci && npm run build
+        working-directory: v1
+      - run: mkdir site && cp -r v1/dist/. site/ && cp -r dist site/v2
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site
   deploy:
     needs: build
     runs-on: ubuntu-latest
