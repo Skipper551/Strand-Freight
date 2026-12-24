@@ -2,7 +2,7 @@ import { game } from '../game';
 import { PLACE_DEFS } from '../sim/places';
 
 /** One short line about the next thing to do. Taught by doing, so each goes away once done. */
-export function coach(): { text: string; tone?: 'goal' } | null {
+export function coach(): { text: string; tone?: 'goal'; go?: string } | null {
   const g = game;
   const s = g.sim.s;
   const first = s.stats.delivered === 0;
@@ -41,15 +41,15 @@ export function coach(): { text: string; tone?: 'goal' } | null {
     if (s.robots.some((r) => r.job)) return { text: 'On its way. Speed up time with 1 to 4, pause with Space' };
     return { text: 'Tallow Farm is running short. Click the order above it on the map' };
   }
-  if (g.draft) return g.plan && !g.plan.ok && /charger|generator/.test(g.plan.why) ? { text: 'Too far for one battery. Press G and put a generator beside the lane, about half way' } : null;
+  if (g.draft) return g.plan && !g.plan.ok && /charger|generator/.test(g.plan.why) && s.structs.find((q) => q.id === g.draft!.dst)?.kind !== 'generator' ? { text: 'Too far for one battery. Press G and put a generator beside the lane, about half way' } : null;
   const joined = s.places.filter((p) => p.joined && !p.dc).length;
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
   if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is under Build', tone: 'goal' };
   const def = PLACE_DEFS.find((d) => d.key === next.key)!;
   if (joined === 2 && !s.standing.length && !g.soDraft) return { text: 'Standing orders are open. Press T, then click Harrow and ' + s.places.find((p) => p.joined && p.key !== 'harrow')!.name };
-  if (s.standing.length && !s.robots.some((r) => r.group)) return { text: 'No robot is in the group yet. Press F, drag across some, and move them to it' };
-  if (joined === 1 && next.trust > 6) return { text: `Keep supplying ${next.name}. At ${def.joinAt} trust it joins the network (now ${Math.floor(next.trust)})`, tone: 'goal' };
+  if (s.standing.length && !s.robots.some((r) => r.group)) return { text: g.tab === 'fleet' ? 'No robot is in the group yet. Drag across some, and move them to it' : 'No robot is in the group yet. Press F, drag across some, and move them to it' };
+  if (joined === 1 && next.trust > 6) return { text: `Keep supplying ${next.name}. At ${def.joinAt} trust it joins the network (now ${Math.floor(next.trust)})`, tone: 'goal', go: next.id };
   const cities = s.places.filter((p) => p.joined && p.kind === 'city').length;
   if (cities > 1 && !s.rails.length) return { text: 'Two bases are on the network. Track between them is under Build', tone: 'goal' };
-  return { text: `Next: connect ${next.name}. Trust ${Math.floor(next.trust)} of ${def.joinAt}`, tone: 'goal' };
+  return { text: `Next: connect ${next.name}. Trust ${Math.floor(next.trust)} of ${def.joinAt}`, tone: 'goal', go: next.id };
 }

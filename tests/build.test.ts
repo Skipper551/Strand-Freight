@@ -93,4 +93,32 @@ describe('building', () => {
     expect(sim.s.trains[0].moved).toBeGreaterThan(150);
     expect(twin.s.trains).toEqual(sim.s.trains);
   });
+
+  test('trains on one line keep their distance, even when they start on top of each other', () => {
+    const sim = newGame(3);
+    join(sim, 'p6');
+    const l = layRail(sim, sim.s.places[0], sim.place('p6')!);
+    if (typeof l === 'string') throw new Error(l);
+    supply(sim);
+    run(sim, 2);
+    Object.assign(sim.place('p0')!.stock, { metals: 400, parts: 80, cells: 200, electronics: 30 });
+    expect(buildTrain(sim, l.id, 'p0')).toBe('');
+    expect(buildTrain(sim, l.id, 'p0')).toBe('');
+    const [a, b] = sim.s.trains;
+    const mid = l.pts.length >> 3;
+    for (const t of [a, b]) Object.assign(t, { state: 'run', at: null, dir: 1, s: mid, timer: 0, v: 3, x: l.pts[2 * mid], y: l.pts[2 * mid + 1] });
+    let near = 1e9;
+    for (let i = 0; i < 400; i++) {
+      sim.step();
+      if (i > 80 && a.state === 'run' && b.state === 'run') near = Math.min(near, Math.abs(a.s - b.s) * l.step);
+    }
+    expect(near).toBeGreaterThan(5);
+    // The one behind is only slowed, never stuck.
+    const came = new Set<string>();
+    for (let i = 0; i < 6000 && came.size < 2; i++) {
+      sim.step();
+      for (const t of [a, b]) if (t.at === 'p6') came.add(t.id);
+    }
+    expect(came.size).toBe(2);
+  });
 });

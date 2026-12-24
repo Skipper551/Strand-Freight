@@ -121,3 +121,14 @@ Newest last. Each entry is a call made without asking, and why.
 63. **The bot only leads a lane around MULEs when no safe way exists yet.** A 30-day network now has 19 lanes, not 34,
     and delivers more.
 64. **A new network asks before it replaces the saved one,** with a second click on the same button.
+65. **A robot may leave for a generator without enough charge to come back, if its load completes it.** It waits there
+    until the generator runs, charges, and returns. The form used to answer "place a generator" to someone supplying one.
+66. **The send form shows the whole trip:** from where the robot stands, by way of the load, to the door. Before, the time
+    covered all of it and the drawing only the last leg.
+67. **The view stops a little past the edge of the map.** Only its centre was held before, so half the screen could be
+    black.
+68. **A place joining gets a line across the map for six seconds,** with what it changes. A delivery lifts "+3 trust"
+    from the place it reached. Nothing pauses for either.
+69. **Trains on one line keep 800 m apart,** and one waits at the station until the last is clear. A train set to leave
+    when full no longer goes with a handful of crates after three hours; it waits for a quarter load, or half a day.
+70. **Of two names that would cover each other, only the bigger place's is drawn** until there is room or it is pointed at.

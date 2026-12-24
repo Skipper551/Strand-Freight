@@ -68,7 +68,19 @@ export function SectionView({ s, load }: { s: Section; load?: number }) {
         {s.stops.map((x, i) => (
           <path key={i} class="st" d={`M${(x * W).toFixed(1)} 0V${H}`} />
         ))}
+        {s.calls.map((c, i) => (
+          <path key={`c${i}`} class="cl" d={`M${(c.at * W).toFixed(1)} 0V${H + 7}`} />
+        ))}
       </svg>
+      {s.calls.length > 0 && (
+        <p class="calls">
+          {s.calls.map((c, i) => (
+            <span key={i} style={c.at > 0.5 ? { right: `${(1 - c.at) * 100}%` } : { left: `${c.at * 100}%` }}>
+              {c.name}
+            </span>
+          ))}
+        </p>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { game } from '../game';
 import { capacity, centreSpot, total } from '../sim/centre';
 import { GEN_RADIUS, SHELTER_RADIUS } from '../sim/graph';
 import { flowOf } from '../sim/flow';
-import { GOODS, kgOf, type GoodId } from '../sim/goods';
+import { amount, GOODS, kgOf, type GoodId } from '../sim/goods';
 import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
 import { H, N, W } from '../sim/terrain';
@@ -105,10 +105,20 @@ export class View {
       for (let i = Math.max(0, Math.floor((x - w) / GRID)); i <= x1; i++) if (this.rainG[j * GW + i] > 0.08) return true;
     return false;
   }
+  /** The closest view to this one that keeps the part of the screen no panel covers on the map. */
+  limit(x: number, y: number, z: number): [number, number] {
+    const f = game.free(true);
+    const past = 64;
+    const fix = (v: number, size: number, a: number, b: number, mid: number) => {
+      const lo = (mid - a - past) / z;
+      const hi = size - (b - past - mid) / z;
+      return lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v));
+    };
+    return [fix(x, W, f.x0, f.x1, this.w / 2), fix(y, H, f.y0, f.y1, this.h / 2)];
+  }
   clamp() {
     const c = game.cam;
-    c.x = Math.min(W, Math.max(0, c.x));
-    c.y = Math.min(H, Math.max(0, c.y));
+    [c.x, c.y] = this.limit(c.x, c.y, c.z);
   }
 
   frame(now: number, dt: number, alpha: number) {
@@ -119,9 +129,15 @@ export class View {
       this.seenSim = sim;
       this.gl.setTerrain(sim.terrain);
       this.seenTrail = this.seenVer = -1;
-      this.lastCam = '';
+      this.lastCam = this.seenSky = '';
+      this.floats = [];
     }
     const led = g.follow ? (sim.robot(g.follow) ?? sim.train(g.follow)) : null;
+    if (g.camTo && !g.camTo.fit) {
+      const to = g.camTo;
+      [to.x, to.y] = this.limit(to.x, to.y, to.z ?? g.cam.z);
+      to.fit = true;
+    }
     if (led) g.camTo = { x: led.x + (g.sel ? 186 / g.cam.z : 0), y: led.y, z: g.camTo?.z };
     if (g.camTo?.ms) {
       const to = g.camTo;
@@ -200,10 +216,35 @@ export class View {
     this.toolGhost();
     x.globalAlpha = 1;
     this.waves();
+    this.rise();
   }
 
   private ripples: { x: number; y: number; t: number; all: boolean }[] = [];
   /** Light that runs out over the network from a place that has just joined. */
+  /** Words that rise from a place when something good happens there. */
+  private floats: { x: number; y: number; text: string; col: string; t: number }[] = [];
+  float(x: number, y: number, text: string, col: string) {
+    const n = this.floats.filter((f) => f.x === x && this.time - f.t < 0.9).length;
+    this.floats.push({ x, y, text, col, t: this.time + n * 0.5 });
+  }
+  private rise() {
+    const x = this.x;
+    this.floats = this.floats.filter((f) => this.time - f.t < 2.6);
+    for (const f of this.floats) {
+      const u = (this.time - f.t) / 2.6;
+      if (u < 0) continue;
+      const [px, py] = [this.sx(f.x), this.sy(f.y)];
+      x.save();
+      x.globalAlpha = Math.min(1, u * 9) * (1 - u ** 3);
+      x.beginPath();
+      x.arc(px, py, 14 + 26 * Math.sqrt(u), 0, 7);
+      x.strokeStyle = f.col;
+      x.lineWidth = 1.6 * (1 - u);
+      x.stroke();
+      this.label(f.text, px + 26, py - 14 - 26 * Math.sqrt(u), f.col, 18, 400, 'left');
+      x.restore();
+    }
+  }
   wave(px: number, py: number, all: boolean) {
     for (let i = 0; i < (all ? 4 : 1); i++) this.ripples.push({ x: px, y: py, t: this.time + i * 1.5, all });
   }
@@ -840,7 +881,7 @@ export class View {
   }
   /** Boxes with the goods a place asks for, so the map itself can be clicked to send them. */
   tags: { x: number; y: number; w: number; h: number; order: Order }[] = [];
-  private spots = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number }>();
+  private spots = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number; hide: boolean }>();
   private widths = new Map<string, number>();
   private wide(t: string, size: number) {
     const k = size + t;
@@ -890,8 +931,9 @@ export class View {
       if (all.length) taken.push([q.px - (all.length * w) / 2, q.py - q.R - 31, q.px + (all.length * w) / 2, q.py - q.R - 8]);
     }
     const hit = (b: Box) => taken.reduce((n, t) => n + Math.max(0, Math.min(b[2], t[2]) - Math.max(b[0], t[0])) * Math.max(0, Math.min(b[3], t[3]) - Math.max(b[1], t[1])), 0);
-    const next = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number }>();
-    list.sort((a, b) => (b.p.kind === 'city' ? 1 : 0) - (a.p.kind === 'city' ? 1 : 0));
+    const next = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number; hide: boolean }>();
+    const rank = (p: Place) => (p.kind === 'city' ? 2 : p.dc ? 0 : 1);
+    list.sort((a, b) => rank(b.p) - rank(a.p));
     for (const { p, px, py, R } of list) {
       const size = p.kind === 'city' ? 18 : 15;
       const [note, bad] = this.noteFor(p);
@@ -912,8 +954,10 @@ export class View {
         const c = hit(q.box) + i * 14 - (i === was ? 90 : 0);
         if (c < low) (low = c), (best = i);
       });
-      taken.push(sides[best].box);
-      next.set(p.id, { x: sides[best].x, y: sides[best].y, align: sides[best].align, note, bad, side: best });
+      // Two names on top of each other tell nobody anything, so the lesser one waits until there is room.
+      const hide = p.kind !== 'city' && hit(sides[best].box) > 24;
+      if (!hide) taken.push(sides[best].box);
+      next.set(p.id, { x: sides[best].x, y: sides[best].y, align: sides[best].align, note, bad, side: best, hide });
     }
     this.spots = next;
   }
@@ -992,14 +1036,18 @@ export class View {
     const sel = game.sel?.id === p.id;
     const hov = game.hover?.id === p.id;
     const at = this.spots.get(p.id);
-    if (at && (game.cam.z > 1.5 || p.kind === 'city' || sel || hov)) {
+    if (at && (sel || hov || (!at.hide && (game.cam.z > 1.5 || p.kind === 'city')))) {
       this.label(p.name, at.x, at.y, p.joined ? C.text : C.dim, p.kind === 'city' ? 18 : 15, 400, at.align);
       if (at.note) this.label(at.note, at.x, at.y + 16, at.bad ? C.bad : C.text, 13, 400, at.align, MONO);
     }
+    let told = null as { t: { x: number; y: number; order: Order }; way: number } | null;
     for (const t of this.tags) {
       if (t.order.node !== p.id) continue;
       const o = t.order;
+      const way = Math.floor(game.sim.due(o.node, o.good));
+      const covered = way >= o.qty - o.done;
       const on = Math.abs(this.mouse.x - t.x - 11) < 12 && Math.abs(this.mouse.y - t.y - 11) < 12;
+      if (covered && !on) x.globalAlpha = 0.55;
       x.fillStyle = on ? 'rgba(36,52,60,.96)' : 'rgba(10,14,16,.9)';
       x.fillRect(t.x, t.y, t.w, t.h);
       x.strokeStyle = o.late ? C.bad : on ? C.cool : o.urgent ? C.text : C.hair + '.4)';
@@ -1011,7 +1059,18 @@ export class View {
       x.lineWidth = 1.4;
       x.stroke(icon(o.good));
       x.restore();
+      x.globalAlpha = 1;
+      if (covered) {
+        x.fillStyle = C.cool;
+        x.fillRect(t.x, t.y + t.h - 1, t.w, 2);
+      }
+      if (on) told = { t, way };
     }
+    if (!told) return;
+    const o = told.t.order;
+    const left = o.due - game.sim.min;
+    const due = o.late ? 'late' : `due in ${left < 90 ? `${Math.max(1, Math.round(left))}m` : `${Math.round(left / 60)}h`}`;
+    this.label(`${amount(o.qty - o.done, o.good)}, ${due}${told.way ? `, ${told.way} on the way` : ''}`, told.t.x + 11, told.t.y - 9, C.text, 13);
   }
 
   place(p: Place) {

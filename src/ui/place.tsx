@@ -11,6 +11,7 @@ import { sectionOf } from '../sim/section';
 import type { Lane, Place } from '../sim/types';
 import { Bar, dur, Figs, Key, low, many, Row, Sheet, short, Why } from './bits';
 import { Good } from './icons';
+import { inReach } from './orders';
 import { SectionView } from './section';
 import { Access } from './send';
 import { RainNote } from './wild';
@@ -135,6 +136,9 @@ export function GoodPanel({ id }: { id: GoodId }) {
   const away = sim.s.robots.reduce((n, r) => n + r.cargo.reduce((m, c) => m + (c.good === id ? c.qty : 0), 0), 0);
   const shelves = sim.s.places.filter((p) => p.dc && (p.stock[id] ?? 0) >= 1);
   const worst = f.users[0];
+  const can = !!worst && g.sourcesFor(worst.p.id, id).length > 0;
+  const reach = inReach();
+  const off = f.makers.find((m) => !m.on && reach.has(m.p.id));
   const send = (p: Place) => {
     if (g.sourcesFor(p.id, id).length) g.openDraft(p.id, id, Math.max(1, sim.target(p, id) - (p.stock[id] ?? 0) - sim.due(p.id, id)));
     else g.say(`No connected place can spare ${low(id)}`);
@@ -146,10 +150,18 @@ export function GoodPanel({ id }: { id: GoodId }) {
       note={`${GOODS[id].kg} kg a crate${GOODS[id].fragile >= 0.7 ? ', breaks easily' : ''}${GOODS[id].rot >= 0.7 ? ', spoils in timefall' : ''}`}
       foot={
         <>
-          <button class="go" disabled={!worst} onClick={() => worst && send(worst.p)}>
-            {worst ? `Send to ${short(worst.p.name)}` : 'Nobody needs it'}
+          {worst && !can && off ? (
+            <button class="go" onClick={() => g.act({ do: 'reach', id: off.p.id, label: 'Connect' })}>
+              Connect {short(off.p.name)}
+            </button>
+          ) : (
+            <button class="go" disabled={!worst || !can} onClick={() => worst && send(worst.p)}>
+              {!worst ? 'Nobody needs it' : can ? `Send to ${short(worst.p.name)}` : 'None to spare'}
+            </button>
+          )}
+          <button disabled={!orders} onClick={() => ((g.tab = 'orders'), (g.ordersOf = id), g.poke())}>
+            {orders ? many(orders, 'order') : 'No orders'}
           </button>
-          <button onClick={() => ((g.tab = 'orders'), g.poke())}>{orders ? many(orders, 'order') : 'Orders'}</button>
         </>
       }
     >
@@ -201,7 +213,7 @@ export function GoodPanel({ id }: { id: GoodId }) {
       {f.makers.map((m) => (
         <button key={m.p.id} class={`ln mk ${m.on ? '' : 'off'}`} title={heldBack(m.p) || `${m.p.name} has ${Math.floor(m.p.stock[id] ?? 0)} in store`} onClick={() => g.select({ kind: 'place', id: m.p.id }, true)}>
           <span>{short(m.p.name)}</span>
-          {m.on ? <Bar v={m.a / Math.max(1, ...f.makers.map((q) => q.a))} tone="net" /> : <span class="dimt">not connected</span>}
+          {m.on ? <Bar v={m.a / Math.max(1, ...f.makers.map((q) => q.a))} tone="net" /> : <span class="dimt no">not connected</span>}
           <b>{Math.round(m.a)}</b>
           <span class="r">{m.on ? `${Math.floor(sim.spare(m.p.id, id))} spare` : ''}</span>
         </button>

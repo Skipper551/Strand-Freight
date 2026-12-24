@@ -416,7 +416,7 @@ export function sizeCrew(sim: Sim, p: Place, size: number) {
 export function farCrew(sim: Sim, p: Place): string {
   if (!p.dc || !p.bays || crewOf(sim, p)) return '';
   const near = nearWork(sim, p);
-  return near.length ? `No crew is based here, so robots cross the map to work its ${near.length === 1 ? 'order' : `${near.length} orders`}` : '';
+  return near.length ? `No robots are based here, so others cross the map to work its ${near.length === 1 ? 'order' : `${near.length} orders`}` : '';
 }
 
 /** What keeps a centre from being useful when nothing is queueing. */

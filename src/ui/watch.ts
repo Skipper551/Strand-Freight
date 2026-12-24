@@ -7,6 +7,8 @@ let sim: unknown = null;
 let seen = 0;
 let joined = 0;
 let all = 0;
+let cap = 0;
+let had = new Map<string, [number, number]>();
 const last: Partial<Record<Sfx, number>> = {};
 /** At high speed news comes thick and fast, so each kind of sound has a shortest gap. */
 const every = (k: Sfx, ms: number) => {
@@ -26,6 +28,8 @@ export function watch(view: View) {
     joined = on.length;
     all = s.s.milestones.all ?? 0;
     game.finale = false;
+    cap = s.fleetCap();
+    had = new Map(s.s.places.map((p) => [p.id, [p.trust, p.received]]));
     return;
   }
   let k: 'good' | 'warn' | 'built' | null = null;
@@ -42,9 +46,25 @@ export function watch(view: View) {
     view.wave(p.x, p.y, done);
     sfx(done ? 'all' : 'join');
     if (done) game.celebrate();
+    else {
+      const more = s.fleetCap() - cap;
+      game.tell(`${p.name} joined the network`, `${p.kind === 'city' ? 'It is a base now, with robots of its own' : 'You can collect goods there now'}${more > 0 ? `. ${s.fleetCap()} robots allowed, ${more} more than before` : ''}`);
+    }
+    cap = s.fleetCap();
   } else if (k) every(k, k === 'warn' ? 5000 : 2500);
   joined = on.length;
   all = s.s.milestones.all ?? 0;
+  if (s.fleetCap() > cap) {
+    cap = s.fleetCap();
+    if (!game.botOn && !game.toast?.text.includes('set off')) game.say(`Your deliveries count: ${cap} robots allowed now`, 'good');
+  }
+  // What a delivery brought, where it arrived. At high speed there would be no end of them.
+  for (const p of s.s.places) {
+    const [trust, got] = had.get(p.id) ?? [p.trust, p.received];
+    if (!p.joined && p.trust - trust >= 0.5) view.float(p.x, p.y, `+${Math.round(p.trust - trust)} trust`, '#a8d2e3');
+    else if (p.joined && !p.dc && game.speed <= 3 && game.cam.z > 7 && p.received - got >= 1) view.float(p.x, p.y, `+${Math.round(p.received - got)}`, '#f0ab4e');
+    had.set(p.id, [p.trust, p.received]);
+  }
 
   // Footsteps, or wheels, of whatever is being followed.
   if (game.follow && game.speed > 0 && game.speed < 8) {

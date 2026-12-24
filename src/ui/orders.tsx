@@ -35,12 +35,18 @@ export function Orders() {
   const [far, setFar] = useState(false);
   const reach = inReach();
   const src = (o: Order) => g.sourcesFor(o.node, o.good).length > 0;
-  const list = [...s.s.orders].sort((a, b) => a.due - b.due);
+  const only = g.ordersOf;
+  const list = s.s.orders.filter((o) => !only || o.good === only).sort((a, b) => a.due - b.due);
   const near = list.filter((o) => reach.has(o.node) && src(o));
   const none = list.filter((o) => reach.has(o.node) && !src(o));
   const away = list.filter((o) => !reach.has(o.node));
   return (
     <>
+      {only && (
+        <button class="fold" onClick={() => ((g.ordersOf = null), g.poke())}>
+          Only {GOODS[only].name.toLowerCase()}. Show all orders
+        </button>
+      )}
       {near.map((o) => (
         <OrderRow key={o.id} o={o} />
       ))}
@@ -79,8 +85,9 @@ function OrderRow({ o, off }: { o: Order; off?: boolean }) {
       <b>{o.qty - o.done}</b>
       <span>
         {short(g.sim.nameOf(o.node))}
-        {way > 0 && <i>+{way}</i>}
+        <u>{GOODS[o.good].name}</u>
       </span>
+      {way > 0 ? <i title={`${way} on the way`}>+{way}</i> : <i />}
       <em class={o.late || left < 120 ? 'bad' : ''}>{o.late ? 'late' : dur(left)}</em>
     </button>
   );

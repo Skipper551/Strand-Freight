@@ -18,6 +18,8 @@ export const TRAIN_KG = 6000;
 export const TRAIN_COST: Stock = { metals: 60, parts: 20, cells: 12, electronics: 8 };
 export const TRAIN_BUILD = 480;
 export const TRAINS_PER_LINE = 3;
+/** Cells a train keeps between itself and the one ahead. */
+const APART = 8;
 const FAST = 6;
 const CRAWL = 1.2;
 const DT = 1 / TICKS_PER_MIN;
@@ -363,10 +365,15 @@ export function minuteTrains(sim: Sim) {
       go = sim.min >= t.nextAt && waited >= 20;
       t.wait = go ? '' : `${Math.round(share * 100)}% loaded, leaves in ${Math.max(1, Math.round((t.nextAt - sim.min) / 60))}h`;
     } else {
-      go = waited >= 20 && (share >= 0.8 || (waited >= 90 && waiting(sim, to, t.at) > TRAIN_KG * 0.5) || (waited >= 60 && urgent(sim, t, to)) || (waited >= 180 && share > 0.05));
+      go = waited >= 20 && (share >= 0.8 || (waited >= 90 && waiting(sim, to, t.at) > TRAIN_KG * 0.5) || (waited >= 60 && urgent(sim, t, to)) || (waited >= 240 && share >= 0.25) || (waited >= 720 && share > 0.05));
       t.wait = go ? '' : `Waiting to fill up, ${Math.round(share * 100)}% loaded`;
     }
     if (!go) continue;
+    const ahead = sim.s.trains.find((o) => o !== t && o.line === t.line && o.state === 'run' && o.dir === (to === l.b ? 1 : -1) && Math.abs(o.s - (to === l.b ? 0 : l.pts.length / 2 - 1)) * l.step < APART * 2);
+    if (ahead) {
+      t.wait = `Leaves once ${ahead.name} is clear`;
+      continue;
+    }
     if (t.rule === 'timed') t.nextAt = sim.min + t.every * 60;
     t.state = 'run';
     t.at = null;
@@ -435,7 +442,15 @@ export function stepTrain(sim: Sim, t: Train) {
   }
   t.wait = lit[i] ? (cond < 45 ? 'Slow over worn track' : '') : 'No power on this stretch, so it crawls';
   const goal = (lit[i] ? FAST : CRAWL) * (cond < 45 ? 0.45 : 1);
-  t.v += (goal - t.v) * 0.05;
+  // Trains going opposite ways pass each other, but none runs into the one ahead of it.
+  let gap = 1e9;
+  for (const o of sim.s.trains) {
+    if (o === t || o.line !== t.line || o.state !== 'run' || o.dir !== t.dir) continue;
+    const q = (o.s - t.s) * t.dir * l.step;
+    if ((q > 0 || (q === 0 && o.id < t.id)) && q < gap) gap = q;
+  }
+  if (gap < APART) t.wait = 'Keeps its distance from the train ahead';
+  t.v += ((gap < APART ? 0 : goal) - t.v) * (gap < APART ? 0.3 : 0.05);
   t.s += (t.dir * t.v * DT) / l.step;
   if (Math.round(t.s) !== i) trainRaid(sim, t, cellAt(l.pts[2 * i], l.pts[2 * i + 1]), l.step);
   const done = t.dir > 0 ? t.s >= n - 1 : t.s <= 0;

@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { game } from '../game';
 import type { Alert } from '../sim/alerts';
-import { GOODS, type GoodId, type Stock } from '../sim/goods';
+import { amount, GOODS, type GoodId, type Stock } from '../sim/goods';
 import { Good, Ic } from './icons';
 
 export function useGame() {
@@ -31,7 +31,7 @@ export function Chip({ g, q, children }: { g: GoodId; q?: number; children?: Com
   return (
     <span class="chip" title={GOODS[g].name}>
       <Good g={g} s={16} />
-      {q !== undefined && <b>{Math.floor(q)}</b>} {GOODS[g].name}
+      {q !== undefined && <b>{Math.floor(q)}</b>} {q !== undefined && Math.floor(q) === 1 ? amount(1, g).slice(2).replace(/^crate of /, '') : GOODS[g].name}
       {children}
     </span>
   );

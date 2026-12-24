@@ -17,7 +17,7 @@ function brief(r: Robot): string {
   const s = game.sim;
   const j = r.job;
   if (r.state === 'stranded') return 'stranded';
-  if (r.wait) return r.wait.startsWith('Waiting for') ? r.wait.replace(/^Waiting for (a |an )?/, 'needs ').replace(/ at .*/, '') : 'held up';
+  if (r.wait) return r.wait.startsWith('Waiting for') ? r.wait.replace(/^Waiting for (a |an )?/, 'waits: ').replace(/ at .*| to run.*/, '').replace('charging bay', 'charger').replace('loading dock', 'dock').replace('repair bench', 'bench').replace('room in storage', 'room') : 'held up';
   if (isFree(r)) return `at ${short(s.nameOf(r.at!))}`;
   if (r.state === 'load' || r.state === 'unload') return `${r.state}ing`;
   if (r.state === 'charge') return 'charging';
@@ -198,7 +198,7 @@ let typeF: RobotType | 'any' = 'any';
 const COLS: [Col, string][] = [
   ['name', 'Robot'],
   ['bat', 'Power'],
-  ['cond', 'Wear'],
+  ['cond', 'Shape'],
   ['load', 'Load'],
   ['doing', 'Doing'],
 ];
@@ -248,7 +248,7 @@ function Table() {
         {COLS.map(([k, n]) => (
           <button key={k} class={sort === k ? 'on' : ''} onClick={() => ((down = sort === k ? !down : false), (sort = k), poke())}>
             {n}
-            {sort === k ? (down ? ' ↑' : ' ↓') : ''}
+            {sort === k && <i class={down ? 'up' : ''} />}
           </button>
         ))}
       </div>

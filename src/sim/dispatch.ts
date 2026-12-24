@@ -1,3 +1,4 @@
+import { covered } from './build';
 import { CAUTION, findPath, RESERVE, toCharger, type PathResult } from './graph';
 import { GOOD_IDS, GOODS, kgOf, type GoodId } from './goods';
 import { defOf, isBase } from './places';
@@ -29,6 +30,8 @@ export interface TripPlan {
   /** battery needed from the destination to the closest charger */
   home: number;
   stops: number;
+  /** something worth knowing that does not stand in the way */
+  note?: string;
 }
 
 const loadMin = (kg: number) => 4 + kg / 28;
@@ -61,25 +64,34 @@ export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: It
     res.time += res.toSrc.t;
   }
   res.time += loadMin(kg);
-  const home = toCharger(sim, r, dst) * RESERVE;
+  // The last parts of a generator make a charger of the place they go to.
+  const site = sim.struct(dst);
+  const gen = site?.kind === 'generator' && site.state === 'supply' ? site : null;
+  const opens = !!gen && covered(sim, gen, items);
+  const home = opens ? 0 : toCharger(sim, r, dst) * RESERVE;
   res.home = home;
-  const ch = sim.node(src)?.charge ?? 0;
-  void ch;
-  res.toDst = findPath(sim, r, { at: src }, dst, b, load, { caution, reserve: home });
+  // A robot that runs low on the way charges at the first chance, so a plan that arrives almost empty is the second choice.
+  res.toDst = findPath(sim, r, { at: src }, dst, b, load, { caution, reserve: Math.max(home, cap * 0.15) }) ?? findPath(sim, r, { at: src }, dst, b, load, { caution, reserve: home });
   if (!res.toDst) {
     const loose = findPath(sim, r, { at: src }, dst, b, load, { caution });
     if (loose) {
       res.toDst = loose;
-      res.why = `It would arrive with ${Math.round((loose.battery / cap) * 100)}% battery and not make it back to a charger`;
+      const pct = Math.round((loose.battery / cap) * 100);
+      res.why = gen ? `It would arrive with ${pct}% battery and wait there for the rest of the materials, because the generator is not finished with this load` : `It would arrive with ${pct}% battery and not make it back to a charger`;
       res.left = loose.battery;
     } else {
       const any = findPath(sim, r, { at: src }, dst, 1e6, load, { ignoreBattery: true });
       res.why = any
-        ? `Battery runs out before ${nm(dst)}. Build a generator on the way, or lighten the load`
+        ? gen
+          ? `Battery runs out before ${nm(dst)}. It stands too far out, so place one closer to a base first`
+          : `Battery runs out before ${nm(dst)}. Build a generator on the way, or lighten the load`
         : whyNoRoute(sim, r, src, dst);
       return res;
     }
-  } else res.ok = true;
+  } else {
+    res.ok = true;
+    if (opens && res.toDst.battery < toCharger(sim, r, dst) * RESERVE) res.note = 'It waits there until the generator runs, charges, and comes back';
+  }
   res.time += res.toDst.t + loadMin(kg);
   res.left = res.toDst.battery;
   res.stops = res.toDst.stops.length + (res.toSrc?.stops.length ?? 0);
@@ -113,7 +125,7 @@ export function planBoth(sim: Sim, r: Robot, along: Along, src: string, dst: str
   const first = planTrip(sim, r, r.at!, along.dst, along.items);
   const then = planTrip(sim, { ...r, at: along.dst }, src, dst, items, first.toDst ? first.left : r.battery);
   return {
-    ...then, first, ok: first.ok && then.ok, why: first.why || then.why, toDst: first.toDst && then.toDst, time: first.time + then.time,
+    ...then, first, ok: first.ok && then.ok, why: first.why || then.why, note: first.note ?? then.note, toDst: first.toDst && then.toDst, time: first.time + then.time,
     fall: 1 - (1 - first.fall) * (1 - then.fall), mule: 1 - (1 - first.mule) * (1 - then.mule), stops: first.stops + then.stops,
   };
 }

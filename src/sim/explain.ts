@@ -6,7 +6,8 @@ import { blockReason, steepness, stepCost } from './move';
 import { batteryCap, ROBOT_TYPES, ROBOTS, type Kit } from './robotTypes';
 import type { Sim } from './sim';
 import { Ground, GROUND_NAMES } from './terrain';
-import type { Lane, Leg, RobotType } from './types';
+import type { Span } from './section';
+import type { Lane, RobotType } from './types';
 
 export interface Reason {
   text: string;
@@ -30,7 +31,7 @@ const WHY = { scree: 'Scree', deep: 'Deep river', steep: 'Too steep', '': '' };
 type Tally = { cells: number; t: number; base: number; d: number; f: number };
 
 /** Walks a stretch and explains what it costs a robot, by kind of ground. */
-export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'step'>; geo: LaneGeo; a: number; b: number }[], load: number, cond = 95): Survey {
+export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'step'>; geo: LaneGeo; a: number; b: number; load?: number }[], load: number, cond = 95): Survey {
   const out: Survey = { km: 0, climb: 0, t: 0, battery: 0, fall: 0, mule: 0, blocks: [], reasons: [] };
   const tally = new Map<string, Tally>();
   const spec = ROBOTS[kit.type];
@@ -42,6 +43,7 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
     const a = Math.round(sp.a);
     const b = Math.round(sp.b);
     const dir = b >= a ? 1 : -1;
+    const full = sp.load ?? load;
     for (let i = a; i !== b; i += dir) {
       const gi = dir > 0 ? i : i - 1;
       const c = cellInfo(sim, sp.geo.cell[i], sp.geo.grade[gi] * dir);
@@ -57,7 +59,7 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
         else out.blocks.push({ from: i, to: i, why: WHY[why] });
         continue;
       }
-      const st = stepCost(kit.type, c, load, cond);
+      const st = stepCost(kit.type, c, full, cond);
       out.t += len / st.v;
       out.battery += st.drain * len;
       f += st.fall * len;
@@ -68,8 +70,8 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
       if (!t) tally.set(key, (t = { cells: 0, t: 0, base: 0, d: 0, f: 0 }));
       t.cells += len;
       t.t += len / st.v;
-      t.base += len / (spec.speed * (1 - 0.22 * load));
-      t.d += st.drain * len - spec.drain * (1 + 0.7 * load) * len;
+      t.base += len / (spec.speed * (1 - 0.22 * full));
+      t.d += st.drain * len - spec.drain * (1 + 0.7 * full) * len;
       t.f += st.fall * len;
     }
   }
@@ -96,10 +98,10 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
 
 export const pct = (f: number) => (f > 0 && f < 0.01 ? '<1%' : `${Math.round(f * 100)}%`);
 
-export function surveyLegs(sim: Sim, kit: Kit, legs: Leg[], load: number): Survey {
-  return survey(sim, kit, legs.map((l) => {
-    const lane = sim.lane(l.lane)!;
-    return { lane, geo: sim.geo(lane), a: l.a, b: l.b };
+export function surveySpans(sim: Sim, kit: Kit, spans: Span[], load: number): Survey {
+  return survey(sim, kit, spans.map((l) => {
+    const lane = sim.lane(l.lane!)!;
+    return { lane, geo: sim.geo(lane), a: l.a, b: l.b, load: l.load };
   }), load);
 }
 

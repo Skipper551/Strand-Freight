@@ -9,6 +9,7 @@ import { isBase } from './places';
 import type { Sim } from './sim';
 import { cellAt, Ground } from './terrain';
 import type { Job, Leg, Robot } from './types';
+import { covered } from './build';
 import { cautionName, cautionOf } from './dispatch';
 import { ambush, heatAt, soak, wantsShelter } from './wild';
 import { whyNoRoute } from './explain';
@@ -466,6 +467,13 @@ export function resume(sim: Sim, r: Robot): boolean {
   if (!ok) {
     // Short of charge for the whole trip: go by a base first and pick the job up again from there.
     if (low && setCourse(sim, r, base, loadOf(r), 0)) return true;
+    // Standing beside a generator that is being built, or has its last parts on the way, is not trouble, only a wait. It tries again every few minutes.
+    const st = r.at ? sim.struct(r.at) : null;
+    if (st?.kind === 'generator' && (st.state === 'build' || (st.state === 'supply' && covered(sim, st)))) {
+      r.state = 'idle';
+      r.wait = `Waiting for ${st.name} to run, then it charges there`;
+      return true;
+    }
     if (r.at && !sim.chargeAt(r.at) && findPath(sim, r, { at: r.at }, goal, 1e6, loadOf(r), { ignoreBattery: true })) {
       strand(sim, r, `Battery too low to leave ${sim.nameOf(r.at)}`);
     } else if (r.at) {

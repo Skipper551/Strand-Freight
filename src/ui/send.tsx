@@ -2,7 +2,7 @@ import { game } from '../game';
 import { knows, recall, standingOpen } from '../sim/commands';
 import { trustGain } from '../sim/economy';
 import { pct, type Survey } from '../sim/explain';
-import { GOODS, kgOf } from '../sim/goods';
+import { amount, GOODS, kgOf } from '../sim/goods';
 import { defOf } from '../sim/places';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
 import type { Robot } from '../sim/types';
@@ -89,7 +89,7 @@ export function SendTray() {
     <section class={`tray send ${drawing ? 'see' : ''}`}>
       <header>
         <h2>
-          {d.good ? GOODS[d.good].name : 'Mixed load'} <span>to {sim.nameOf(d.dst)}</span>
+          {d.good ? GOODS[d.good].name : items.length === 1 ? GOODS[items[0].good].name : 'Mixed load'} <span>to {sim.nameOf(d.dst)}</span>
         </h2>
         {!need && (
           <button class="tx" onClick={() => (drawing ? g.cancelTool() : g.beginDraw())}>
@@ -143,6 +143,17 @@ export function SendTray() {
                 <Chip key={i.good} g={i.good} q={i.qty} />
               ))}
               {r && !items.length && <span class="dimt">Nothing it needs can be spared here.</span>}
+              {r && items.length > 0 && (
+                <div class="qty part">
+                  <button aria-label="Load less" onClick={() => change(() => (d.quarters = (d.quarters ?? 4) - 1))} disabled={(d.quarters ?? 4) <= 1}>
+                    -
+                  </button>
+                  <span>{['', 'A quarter', 'Half', 'Three quarters', 'As much as fits'][d.quarters ?? 4]}</span>
+                  <button aria-label="Load more" onClick={() => change(() => (d.quarters = (d.quarters ?? 4) + 1))} disabled={(d.quarters ?? 4) >= 4}>
+                    +
+                  </button>
+                </div>
+              )}
             </div>
           )}
           <p class="dimt">
@@ -189,7 +200,7 @@ export function SendTray() {
                   <p>{pl.why}.</p>
                   {/generator|charger/.test(pl.why) && <button onClick={() => g.useTool('generator')}>Place a generator</button>}
                 </div>
-              ) : g.planSurvey && <Reasons s={g.planSurvey} />}
+              ) : pl.note ? <p class="dimt note">{pl.note}.</p> : g.planSurvey && <Reasons s={g.planSurvey} />}
             </>
           )}
           {!r && (
@@ -231,12 +242,12 @@ export function SendTray() {
               ))}
           {r && !need && g.extras.length > 0 && (
             <label class="from along">
-              Take along on the way there
+              Take along on the way to {short(sim.nameOf(d.src!))}
               <select value={g.carry()?.dst ?? ''} onChange={(e) => g.setAlong((e.target as HTMLSelectElement).value)}>
                 <option value="">Nothing</option>
                 {g.extras.map((a) => (
                   <option key={a.dst} value={a.dst}>
-                    {short(sim.nameOf(a.dst))}: {a.items.map((i) => `${i.qty} ${low(i.good)}`).join(', ')}
+                    {short(sim.nameOf(a.dst))}: {a.items.map((i) => amount(i.qty, i.good)).join(', ')}
                   </option>
                 ))}
               </select>

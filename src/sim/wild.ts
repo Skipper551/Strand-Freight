@@ -282,7 +282,7 @@ function tookFrom(sim: Sim, c: Camp, n: number, name: string, ref: string) {
   c.taken += n;
   c.last = sim.min;
   c.quiet = sim.min + 80;
-  sim.log('bad', `MULEs near ${nearestPlace(sim, c.x, c.y).name} took ${n} crates from ${name}`, { ref });
+  sim.log('bad', `MULEs near ${nearestPlace(sim, c.x, c.y).name} took ${n === 1 ? 'a crate' : `${n} crates`} from ${name}`, { ref });
 }
 /** Returns true when the robot was robbed. It only happens to robots carrying something. */
 export function ambush(sim: Sim, r: Robot, cell: number, len: number): boolean {

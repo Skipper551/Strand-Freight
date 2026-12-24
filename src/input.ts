@@ -17,6 +17,7 @@ function command(k: string): boolean {
       return (game.menu = !game.menu), game.poke(), true;
     case 'e':
       if (game.sel?.kind === 'place') game.supply(game.sel.id);
+      else game.say('Pick a place first, then E sends something there');
       return true;
     case 'v':
       return game.toggleFollow(), true;
@@ -63,6 +64,8 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
       for (let i = 0; i < l.pts.length; i += 2) if (Math.hypot(l.pts[i] - m.x, l.pts[i + 1] - m.y) < Math.max(7 / z, 0.6)) return { kind: 'rail', id: l.id };
     for (const q of s.s.structs)
       if (q.pts) for (let i = 0; i < q.pts.length; i += 2) if (Math.hypot(q.pts[i] - m.x, q.pts[i + 1] - m.y) < Math.max(7 / z, 0.6)) return { kind: 'struct', id: q.id };
+    // The whole of a BT area can be clicked where nothing else is.
+    for (const b of s.s.wild.bts) if (!game.forecast && Math.hypot(b.x - m.x, b.y - m.y) < b.r) return { kind: 'bt', id: b.id };
     return best;
   };
 

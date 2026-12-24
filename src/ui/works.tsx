@@ -420,7 +420,7 @@ function bed(l: RailLine) {
   const k = Math.min(n, 150);
   let up = 0;
   for (let i = 1; i < n; i++) up += Math.max(0, h[i] - h[i - 1]);
-  const s = { km: ((n - 1) * l.step) / 10, up, h: Array.from({ length: k }, (_, i) => h[Math.round((i / (k - 1)) * (n - 1))]), bat: [], bands: [], stops: [] };
+  const s = { km: ((n - 1) * l.step) / 10, up, h: Array.from({ length: k }, (_, i) => h[Math.round((i / (k - 1)) * (n - 1))]), bat: [], bands: [], stops: [], calls: [] };
   sections.set(key, { n: l.pts.length, s });
   return s;
 }
@@ -558,7 +558,7 @@ export function TrainPanel({ t }: { t: Train }) {
           </select>
         </Row>
       )}
-      <p class="hint">{t.rule === 'full' ? 'At 80% full, or sooner when the other end has a load waiting.' : 'On time, with whatever is on board.'}</p>
+      <p class="hint">{t.rule === 'full' ? 'At 80% full. Sooner when the other end has a load waiting or runs short of something on board, or after a long wait.' : 'On time, with whatever is on board.'}</p>
     </Sheet>
   );
 }

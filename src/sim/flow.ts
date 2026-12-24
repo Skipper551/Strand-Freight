@@ -66,13 +66,13 @@ export function heldBack(p: Place): string {
 export function verdict(sim: Sim, f: Flow): Verdict {
   const on = f.makers.filter((m) => m.on);
   const off = f.makers.filter((m) => !m.on);
-  const more = off.length ? ` ${list(off.map((m) => m.p.name))} ${off.length === 1 ? 'makes' : 'make'} it too, once connected.` : '';
+  const more = off.length ? ` ${list(off.map((m) => m.p.name))} ${off.length === 1 ? 'makes' : 'make'} it${on.length ? ' too' : ''}, and ${off.length === 1 ? 'is' : 'are'} not connected yet.` : '';
   const dry = f.users.filter((u) => u.days < 0.6);
   if (!f.users.length) return { tone: 'ok', head: 'Nobody connected needs it yet.', text: '' };
   if (!on.length) return { tone: f.days < 1 ? 'bad' : 'warn', head: 'Nobody connected makes it.', text: more.trim() };
   if (f.made < f.used * 0.97) {
     const slow = on.find((m) => heldBack(m.p));
-    const why = slow ? ` ${slow.p.name} would make more: ${heldBack(slow.p).toLowerCase()}.` : ` ${on.length === 1 ? 'It grows' : 'They grow'} when supplied well, and then make more.`;
+    const why = slow ? ` ${slow.p.name} would make more: ${heldBack(slow.p).toLowerCase()}.` : ` ${on.length === 1 ? `${on[0].p.name} grows and makes` : 'The places that make it grow and make'} more when all they need reaches them.`;
     return {
       tone: f.days < 1.2 ? 'bad' : 'warn',
       head: f.days < 1.2 ? 'Too little is made.' : 'Stocks are shrinking.',

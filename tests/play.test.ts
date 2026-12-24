@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { drawLane, newGame, run } from '../scripts/botlib';
 import { addGroup, addLane, addStanding, buildAt, sendHaul, setGroup } from '../src/sim/commands';
 import { baseCrew, crewOf, fairCrew, limits, MODS, placeCentre, FIRST, sizeCrew } from '../src/sim/centre';
-import { alongs, autoDispatch } from '../src/sim/dispatch';
+import { alongs, autoDispatch, planTrip } from '../src/sim/dispatch';
 import { findPath } from '../src/sim/graph';
 import type { GoodId } from '../src/sim/goods';
 import { batteryCap } from '../src/sim/robotTypes';
@@ -164,5 +164,58 @@ describe('from the playtests', () => {
     c.dc!.store = MODS.store.max;
     c.stock = { metals: 9999 };
     expect(limits(sim, c).find((l) => l.mod === 'store')).toMatchObject({ full: true, fix: expect.stringMatching(/second centre/) });
+  });
+
+  test('a robot may set off for a generator it completes, and waits there until it can charge', () => {
+    const sim = newGame(3);
+    const [a, b] = [sim.place('p0')!, sim.place('p3')!];
+    const lane = drawLane(sim, a, b)!;
+    const site = generator(sim, lane.pts, 0.72);
+    // Others brought most of it already.
+    for (const g of Object.keys(site.need) as GoodId[]) site.got[g] = site.need[g]! - 1;
+    site.got.resins = site.need.resins!;
+    const items: { good: GoodId; qty: number }[] = [{ good: 'metals', qty: 1 }, { good: 'cells', qty: 1 }];
+    for (const i of items) a.stock[i.good] = 200;
+    sim.refresh();
+    const r = sim.s.robots.find((q) => q.at === a.id)!;
+    const cost = batteryCap(r) - planTrip(sim, r, a.id, site.id, items).toDst!.battery;
+    // Enough to get there, and far from enough to get back.
+    r.battery = cost + batteryCap(r) * 0.1;
+    const part = planTrip(sim, r, a.id, site.id, items.slice(0, 1));
+    expect(part.ok).toBe(false);
+    expect(part.why).toMatch(/wait there for the rest/);
+    const plan = planTrip(sim, r, a.id, site.id, items);
+    expect(plan).toMatchObject({ ok: true, why: '', note: expect.stringMatching(/until the generator runs/) });
+    expect(sendHaul(sim, r.id, a.id, site.id, items)).toBe('');
+    let stuck = false;
+    let waited = false;
+    for (let i = 0; i < 100 && (site.state !== 'done' || r.at === site.id || r.job); i++) {
+      run(sim, 0.01);
+      stuck ||= r.state === 'stranded';
+      waited ||= /Waiting for .* to run/.test(r.wait);
+    }
+    expect(site.state).toBe('done');
+    expect(stuck).toBe(false);
+    expect(waited).toBe(true);
+    run(sim, 0.5);
+    expect(sim.place(r.at!)?.joined).toBe(true);
+  });
+
+  test('the side view of a trip follows the robot from where it stands, by way of the load', () => {
+    const sim = newGame(3);
+    const [a, b] = [sim.place('p0')!, sim.place('p3')!];
+    drawLane(sim, a, b);
+    b.joined = true;
+    sim.refresh();
+    const r = sim.s.robots[0];
+    Object.assign(r, { at: b.id, x: b.x, y: b.y });
+    const plan = planTrip(sim, r, a.id, b.id, [{ good: 'metals', qty: 2 }]);
+    const cut = sectionOf(sim, r, [...spansOf(sim, plan.toSrc!.legs, 0), ...spansOf(sim, plan.toDst!.legs, 0.5, a.name)], 0.5, r.battery, [...plan.toSrc!.stops, ...plan.toDst!.stops]);
+    expect(cut.calls).toHaveLength(1);
+    expect(cut.calls[0]).toMatchObject({ name: a.name, at: expect.closeTo(0.5, 1) });
+    expect(cut.bat[0]).toBeCloseTo(r.battery / batteryCap(r), 1);
+    // It charges at the base it loads at, so the line steps up there.
+    const m = Math.round(cut.bat.length / 2);
+    expect(Math.max(...cut.bat.slice(m - 2, m + 4))).toBeGreaterThan(cut.bat[m - 5]);
   });
 });

@@ -4,7 +4,7 @@ import { layTrack, railhead, supplyByRail } from './rail';
 import type { Sim } from './sim';
 import { repairTick } from './upkeep';
 import { cellAt, Ground, inMap } from './terrain';
-import type { Lane, Struct, StructKind } from './types';
+import type { Item, Lane, Struct, StructKind } from './types';
 
 export interface StructDef {
   kind: StructKind;
@@ -255,3 +255,7 @@ export function buildTick(sim: Sim, minutes: number) {
   }
   if (changed) sim.refresh();
 }
+
+/** Whether everything a site lacks is there, on its way, or in this load. */
+export const covered = (sim: Sim, s: Struct, items: Item[] = []) =>
+  (Object.keys(s.need) as GoodId[]).every((g) => (s.got[g] ?? 0) + sim.due(s.id, g) + (items.find((i) => i.good === g)?.qty ?? 0) >= s.need[g]!);

@@ -49,6 +49,7 @@ export function App() {
       {t === 'note' && <NoteTray />}
       {t === 'bot' && <BotTray />}
       {!t && g.finale && <Finale />}
+      {!g.finale && <Moment />}
       <Base />
       {g.menu && <Menu />}
       {g.help && <Help />}
@@ -99,12 +100,12 @@ function Title() {
 
 // The frame around the map -----------------------------------------------------------------------
 
-let strip: { at: string; list: { g: GoodId; days: number; used: number }[] } = { at: '', list: [] };
+let strip: { at: string; list: { g: GoodId; days: number; used: number; dry: number; of: number }[] } = { at: '', list: [] };
 /** Days of stock for every good, worked out once per game quarter hour. */
 function stocks() {
   const s = game.sim;
   const at = `${s.s.seed}/${Math.floor(s.min / 15)}/${s.version}`;
-  if (strip.at !== at) strip = { at, list: flows(s).map((f) => ({ g: f.good, days: f.days, used: f.used })) };
+  if (strip.at !== at) strip = { at, list: flows(s).map((f) => ({ g: f.good, days: f.days, used: f.used, dry: f.users.filter((u) => u.days < 0.5).length, of: f.users.length })) };
   return strip.list;
 }
 
@@ -115,6 +116,8 @@ function Top() {
   const loaded = s.robots.filter((r) => r.cargo.length).length;
   const free = s.robots.filter(isFree).length;
   const n = s.robots.length;
+  // Those in assembly take up room too.
+  const yard = s.places.reduce((k, p) => k + p.yard.length, 0);
   return (
     <header class="top">
       <button class="mark" title="Menu (M)" aria-label="Menu" onClick={() => ((g.menu = !g.menu), g.poke())}>
@@ -145,11 +148,11 @@ function Top() {
           <br />
           in stock
         </span>
-        {stocks().map(({ g: k, days, used }) => (
+        {stocks().map(({ g: k, days, used, dry, of }) => (
           <button
             key={k}
-            class={`gd ${used ? '' : 'idle'} ${used && days < 1 ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
-            title={used ? `${GOODS[k].name}: ${days.toFixed(1)} days in stock where it is used` : `${GOODS[k].name}: nobody connected needs it yet`}
+            class={`gd ${used ? '' : 'idle'} ${used && (days < 1 || dry > of / 3) ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
+            title={used ? `${GOODS[k].name}: ${days.toFixed(1)} days in stock on average where it is used${dry ? `. ${dry} of ${of} places have next to none` : ''}` : `${GOODS[k].name}: nobody connected needs it yet`}
             aria-label={GOODS[k].name}
             onClick={() => g.select(g.sel?.id === k ? null : { kind: 'good', id: k })}
           >
@@ -161,9 +164,9 @@ function Top() {
           </button>
         ))}
       </div>
-      <button class="fm" title={`${loaded} loaded, ${n - loaded - free} on the way empty or held up, ${free} free. Bridges allows ${g.sim.fleetCap()}`} onClick={() => ((g.fleetView = 'cells'), g.tab !== 'fleet' && g.toggleTab('fleet'), g.poke())}>
+      <button class="fm" title={`${loaded} loaded, ${n - loaded - free} on the way empty or held up, ${free} free${yard ? `, ${yard} in assembly` : ''}. Bridges allows ${g.sim.fleetCap()}`} onClick={() => ((g.fleetView = 'cells'), g.tab !== 'fleet' && g.toggleTab('fleet'), g.poke())}>
         <b>
-          {n}/{g.sim.fleetCap()}
+          {n + yard}/{g.sim.fleetCap()}
         </b>
         <em>robots</em>
         <i>
@@ -302,11 +305,29 @@ function Base() {
   return (
     <footer class="base">
       <Lenses />
-      <p class={`msg ${said ? said.tone : (c?.tone ?? '')}`} role="status">
-        {said?.text ?? c?.text}
-      </p>
+      {!said && c?.go ? (
+        <button class="msg goal" title="Show it on the map" onClick={() => g.select({ kind: 'place', id: c.go! }, true)}>
+          {c.text}
+        </button>
+      ) : (
+        <p class={`msg ${said ? said.tone : (c?.tone ?? '')}`} role="status">
+          {said?.text ?? c?.text}
+        </p>
+      )}
       <Timefall />
     </footer>
+  );
+}
+
+/** A place joining is what the game is about, so it gets a moment of its own. Nothing stops for it. */
+function Moment() {
+  const m = game.moment;
+  if (!m || performance.now() - m.at > 6500) return null;
+  return (
+    <div class="moment" key={m.at} role="status">
+      <b>{m.title}</b>
+      <span>{m.text}</span>
+    </div>
   );
 }
 
@@ -381,7 +402,7 @@ const HELP: [string, string][] = [
 ];
 const KEYS: [string, string][] = [
   ['Space', 'pause'], ['1 to 4', 'speed'], ['N', 'next thing that needs you'], ['Esc', 'back out'], ['Enter', 'send or confirm'], ['Backspace', 'take back a waypoint'],
-  ['O F T L', 'orders, fleet, standing, log'], ['B', 'build'], ['R G H', 'lane, generator, shelter'], ['P J', 'road, bridge'], ['C K', 'centre, track'], ['E', 'send supplies'], ['V', 'follow a robot'], ['W A S D', 'move the map'], ['X', 'hand over to the bot, or take over'],
+  ['O F T L', 'orders, fleet, standing, log'], ['B', 'build'], ['R G H', 'lane, generator, shelter'], ['P J', 'road, bridge'], ['C K', 'centre, track'], ['E', 'send supplies'], ['V', 'follow a robot'], ['W A S D', 'move the map'], ['X', 'hand over to the bot, or take over'], ['M', 'menu'],
 ];
 function Help() {
   const shut = () => ((game.help = false), game.poke());

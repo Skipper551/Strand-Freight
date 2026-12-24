@@ -5,7 +5,7 @@ import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPla
 import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
 import { Builder, setBot } from './sim/bot';
 import { alongs, pack, planBoth, planTrip, rankSources, type Along, type TripPlan } from './sim/dispatch';
-import { laneAccess, laneTrouble, surveyLine, surveyLegs, type Survey, type Trouble } from './sim/explain';
+import { laneAccess, laneTrouble, surveyLine, surveySpans, type Survey, type Trouble } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
 import { laneGeo, resample } from './sim/lanes';
 import { isFree } from './sim/robots';
@@ -17,6 +17,7 @@ import { SITE_REACH } from './sim/graph';
 import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
 import type { Item, Lane, Order, Robot, RobotType, Mods } from './sim/types';
+import { flows } from './sim/flow';
 import { sfx } from './ui/audio';
 
 export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp' | 'bt' | 'good'; id: string } | null;
@@ -41,6 +42,8 @@ export interface Draft {
   laid?: boolean;
   /** place that gets something on the way out, or nothing */
   along?: string;
+  /** how much of a full mixed load to take, in quarters */
+  quarters?: number;
 }
 /** A lane being laid out: fixed waypoints, and the router's line between them. */
 export interface Stroke {
@@ -114,7 +117,7 @@ class Game {
   finale = false;
   cam = { x: W / 2, y: H / 2, z: 3 };
   /** Where the view is headed. With ms it takes that long and eases in and out, otherwise it hurries there. */
-  camTo: { x: number; y: number; z?: number; ms?: number; from?: { x: number; y: number; z: number; t: number } } | null = null;
+  camTo: { x: number; y: number; z?: number; ms?: number; from?: { x: number; y: number; z: number; t: number }; fit?: boolean } | null = null;
   slot: Slot = 'mine';
   /** when the player last moved the view or clicked on the map */
   touchedAt = 0;
@@ -229,6 +232,7 @@ class Game {
     this.plan = null;
     this.menu = false;
     this.finale = false;
+    this.moment = null;
     this.focusGroup = null;
     this.soDraft = null;
     this.picked.clear();
@@ -252,6 +256,12 @@ class Game {
   }
 
   /** The last place has joined: step back to see the whole network, and show what it took. */
+  /** Good news shown large for a few seconds. */
+  moment: { title: string; text: string; at: number } | null = null;
+  tell(title: string, text: string) {
+    this.moment = { title, text, at: performance.now() };
+    this.poke();
+  }
   celebrate() {
     this.finale = true;
     this.finaleAt = performance.now();
@@ -313,8 +323,11 @@ class Game {
     if (this.tool === 'connect' || this.tool === 'target') return 'note';
     return this.building || this.tool !== 'none' ? 'build' : this.botOn && !this.finale ? 'bot' : null;
   }
+  /** the one good the list of orders is about, or all of them */
+  ordersOf: GoodId | null = null;
   toggleTab(t: Tab) {
     this.tab = this.tab === t ? null : t;
+    this.ordersOf = null;
     if (this.tab && innerWidth < 1360 && this.tray() && this.tray() !== 'bot') (this.draft = null), (this.building = false), this.cancelTool();
     if (this.tab !== 'routine') this.soDraft = null;
     else if (!this.sim.s.standing.length && standingOpen(this.sim)) return this.openStanding();
@@ -333,11 +346,13 @@ class Game {
     this.poke();
   }
   /** The part of the screen that nothing covers. */
-  free() {
+  free(edge = false) {
     const t = this.tray();
+    // The list of alerts covers the top left corner of the map.
+    const rows = edge ? 0 : Math.min(t ? 1 : 4, this.alerts().length);
     return {
       x0: DOCK + (this.tab ? DRAWER : 0),
-      y0: 48,
+      y0: 48 + (rows > 1 ? rows * 26 : 0),
       x1: innerWidth - (this.sel && !t ? INSPECTOR : 0),
       y1: innerHeight - 40 - (t === 'send' || t === 'lane' ? (innerHeight < 801 ? 232 : 292) : t ? 176 : 0),
     };
@@ -366,7 +381,12 @@ class Game {
   private lastSignal = '';
   nextSignal() {
     const l = this.alerts();
-    if (!l.length) return this.say('Nothing needs you right now', 'good');
+    if (!l.length) {
+      const f = flows(this.sim).filter((q) => q.used && q.days < 1).sort((a, b) => a.days - b.days)[0];
+      if (!f) return this.say('Nothing needs you right now', 'good');
+      this.select({ kind: 'good', id: f.good }, true);
+      return this.say(`Nothing is urgent. ${GOODS[f.good].name} would run out first`);
+    }
     const i = l.findIndex((a) => a.key === this.lastSignal);
     this.openAlert(l[(i + 1) % l.length]);
   }
@@ -672,7 +692,9 @@ class Game {
     if (!d) return [];
     if (d.good) return [{ good: d.good, qty: d.qty }];
     const r = d.robot ? this.sim.robot(d.robot) : null;
-    return r && d.src ? pack(this.sim, r, d.src, d.dst, null).items : [];
+    const all = r && d.src ? pack(this.sim, r, d.src, d.dst, null).items : [];
+    const part = (d.quarters ?? 4) / 4;
+    return part < 1 ? all.map((i) => ({ ...i, qty: Math.floor(i.qty * part + 0.5) })).filter((i) => i.qty > 0) : all;
   }
   replan() {
     const d = this.draft;
@@ -691,9 +713,17 @@ class Game {
     this.plan = plan;
     const to = plan.toDst;
     if (!to) return;
+    // The whole trip, as the figures count it: out with something, on to the load, and there with it.
     const load = kgOf(this.items()) / payload(r);
-    this.planSurvey = surveyLegs(this.sim, r, to.legs, load);
-    this.planSection = sectionOf(this.sim, r, spansOf(this.sim, to.legs), load, plan.toSrc?.battery ?? plan.first?.left ?? r.battery, to.stops);
+    const s = this.sim;
+    const out = plan.first?.toDst;
+    const spans = [
+      ...(out ? spansOf(s, out.legs, kgOf(along!.items) / payload(r)) : []),
+      ...(plan.toSrc ? spansOf(s, plan.toSrc.legs, 0, out ? s.nameOf(along!.dst) : undefined) : []),
+      ...spansOf(s, to.legs, load, out || plan.toSrc ? s.nameOf(d.src) : undefined),
+    ];
+    this.planSurvey = surveySpans(s, r, spans, load);
+    this.planSection = sectionOf(s, r, spans, load, r.battery, [...(out?.stops ?? []), ...(plan.toSrc?.stops ?? []), ...to.stops]);
   }
   /** Loads the robot could carry on its way out, best first. */
   extras: Along[] = [];
