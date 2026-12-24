@@ -2,6 +2,7 @@ import { usage } from './economy';
 import { GOOD_IDS, GOODS, type GoodId } from './goods';
 import { defOf } from './places';
 import { idleWhy, limits, MODS } from './centre';
+import { spareCrew, staffLabel } from './commands';
 import { cutOff } from './dispatch';
 import { blockedLane, campLane, whereFrom } from './explain';
 import { flowOf, verdict } from './flow';
@@ -28,7 +29,7 @@ export interface Alert {
 }
 export interface Act {
   label: string;
-  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'resume';
+  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'staff' | 'resume';
   id?: string;
   good?: GoodId;
 }
@@ -146,8 +147,9 @@ export function alerts(sim: Sim): Alert[] {
   // Orders nobody can work, because their group has no robots.
   for (const q of s.groups) {
     const list = s.standing.filter((o) => o.group === q.id && !o.paused);
+    const free = spareCrew(sim, q.id).length;
     if (list.length && !s.robots.some((r) => r.group === q.id))
-      out.push({ key: `nc${q.id}`, tone: 'warn', text: `${q.name} has no robots`, fix: `So its ${list.length === 1 ? 'standing order does' : `${list.length} standing orders do`} not run. Move some robots to it in the fleet`, act: { label: 'See the fleet', do: 'fleet' } });
+      out.push({ key: `nc${q.id}`, tone: 'warn', text: `${q.name} has no robots`, fix: `So its ${list.length === 1 ? 'standing order does' : `${list.length} standing orders do`} not run. Move some robots to it in the fleet`, act: free ? { label: staffLabel(free), do: 'staff', id: q.id } : { label: 'See the fleet', do: 'fleet' } });
   }
   for (const o of s.standing) {
     if (o.paused || !STALLED.test(o.note)) continue;
@@ -161,7 +163,7 @@ export function alerts(sim: Sim): Alert[] {
   if (s.robots.length > 8 && idle > s.robots.length * 0.5)
     out.push({ key: 'idle', tone: 'info', text: `${idle} robots have nothing to do`, fix: 'Add standing orders, or raise the fill level on the ones you have', act: { label: 'See standing orders', do: 'routine' } });
   else if (s.robots.length + queued < sim.fleetCap() && idle === 0 && s.robots.length > 3)
-    out.push({ key: 'cap', tone: 'info', text: `Room for ${sim.fleetCap() - s.robots.length - queued} more robots`, fix: `Every robot is busy. A ${ROBOTS.heavy.name} or two more would help`, act: { label: 'Assemble', do: 'fleet' } });
+    out.push({ key: 'cap', tone: 'info', text: `Room for ${sim.fleetCap() - s.robots.length - queued} more robot${sim.fleetCap() - s.robots.length - queued === 1 ? '' : 's'}`, fix: `Every robot is busy. A ${ROBOTS.heavy.name} or two more would help`, act: { label: 'Assemble', do: 'fleet' } });
   const order = { bad: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
 }

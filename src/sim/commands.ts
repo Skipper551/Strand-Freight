@@ -172,6 +172,20 @@ export function removeStruct(sim: Sim, id: string) {
 }
 
 const COLORS = ['#ffb454', '#6ee7c8', '#c7a6ff', '#ff8f8f', '#8fc7ff', '#e8e27a', '#ff9fd6', '#9fe08a'];
+/** Free robots that no working group would miss. */
+export const spareCrew = (sim: Sim, group: string) =>
+  sim.s.robots.filter((r) => {
+    if (r.group === group || !isFree(r)) return false;
+    const q = sim.s.groups.find((c) => c.id === r.group);
+    return !q || (!q.build && !sim.s.standing.some((o) => o.group === q.id && !o.paused));
+  });
+/** Puts them to work in a group and says how many that was. */
+export function staff(sim: Sim, group: string) {
+  const crew = spareCrew(sim, group);
+  for (const r of crew) r.group = group;
+  return crew.length;
+}
+export const staffLabel = (n: number) => (n === 1 ? 'Add the idle robot' : `Add the ${n} idle robots`);
 export function addGroup(sim: Sim, name = ''): Group {
   const n = sim.s.groups.length;
   const g: Group = {

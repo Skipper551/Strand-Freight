@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
 import { STALLED } from '../sim/alerts';
-import { addGroup, KNOWN_AT, knows, removeGroup, removeStanding, standingOpen } from '../sim/commands';
+import { addGroup, KNOWN_AT, knows, removeGroup, removeStanding, spareCrew, staffLabel, standingOpen } from '../sim/commands';
 import { GOOD_IDS, type GoodId } from '../sim/goods';
 import type { Group, Standing } from '../sim/types';
 import { Key, low, many, num, Row, short } from './bits';
@@ -125,6 +125,7 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
   const at = s.s.robots.filter((r) => r.job?.so === o.id).length;
   const crew = s.s.groups.find((q) => q.id === o.group);
   const nobody = !!crew && !s.s.robots.some((r) => r.group === crew.id);
+  const free = nobody ? spareCrew(s, o.group).length : 0;
   const note = nobody ? `${crew!.name} has no robots, so nobody works this` : o.note;
   const bad = (nobody || STALLED.test(o.note)) && !o.paused;
   const on = g.openOrder === o.id;
@@ -144,6 +145,11 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
       {on && (
         <div class="open">
           <p class={bad ? 'bad' : ''}>{o.paused ? 'Paused.' : at && !bad ? `${many(at, 'robot')} on it.` : `${note || 'Starting'}.`}</p>
+          {free > 0 && !o.paused && (
+            <button class="go" onClick={() => g.staff(o.group)}>
+              {staffLabel(free)}
+            </button>
+          )}
           <div class="ctl">
             <button title="Which orders go first when robots are short" onClick={() => ((o.priority = ((o.priority % 3) + 1) as 1 | 2 | 3), poke())}>
               {PRI[o.priority]}

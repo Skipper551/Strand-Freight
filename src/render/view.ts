@@ -17,6 +17,7 @@ export const C = {
   net: '#f0ab4e', netDim: 'rgba(240,171,78,', ink: '#0a0e10', text: '#e6eae8', dim: '#a3b0b4',
   bad: '#f07a66', badDim: 'rgba(240,122,102,', cool: '#a8d2e3', coolDim: 'rgba(168,210,227,', hair: 'rgba(196,212,216,',
 };
+const MIST = 'rgba(10,14,16,';
 /** Cells of lane that give way to a curve on either side of a junction. */
 const TURN = 1.3;
 const roadWidth = (z: number) => Math.max(2.4, Math.min(12, z * 0.55));
@@ -189,6 +190,7 @@ export class View {
     const x = this.x;
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     x.clearRect(0, 0, this.w, this.h);
+    this.mist();
     if (g.screen !== 'play') return;
     x.globalAlpha = Math.min(1, Math.max(0, (intro - 0.35) * 2.2));
     x.lineCap = 'round';
@@ -220,7 +222,25 @@ export class View {
   }
 
   private ripples: { x: number; y: number; t: number; all: boolean }[] = [];
-  /** Light that runs out over the network from a place that has just joined. */
+  /** The region has no wall around it. It fades into mist. */
+  private mist() {
+    const x = this.x;
+    const [x0, y0, x1, y1] = [this.sx(0), this.sy(0), this.sx(W), this.sy(H)];
+    if (x0 < -200 && y0 < -200 && x1 > this.w + 200 && y1 > this.h + 200) return;
+    const d = Math.max(50, 16 * game.cam.z);
+    const side = (ax: number, ay: number, bx: number, by: number) => {
+      const q = x.createLinearGradient(ax, ay, bx, by);
+      q.addColorStop(0, MIST + '1)');
+      q.addColorStop(0.35, MIST + '.72)');
+      q.addColorStop(1, MIST + '0)');
+      x.fillStyle = q;
+      x.fillRect(Math.min(0, x0), Math.min(0, y0), Math.max(this.w, x1) - Math.min(0, x0), Math.max(this.h, y1) - Math.min(0, y0));
+    };
+    if (x0 > -d) side(x0, 0, x0 + d, 0);
+    if (x1 < this.w + d) side(x1, 0, x1 - d, 0);
+    if (y0 > -d) side(0, y0, 0, y0 + d);
+    if (y1 < this.h + d) side(0, y1, 0, y1 - d);
+  }
   /** Words that rise from a place when something good happens there. */
   private floats: { x: number; y: number; text: string; col: string; t: number }[] = [];
   float(x: number, y: number, text: string, col: string) {
@@ -245,6 +265,7 @@ export class View {
       x.restore();
     }
   }
+  /** Light that runs out over the network from a place that has just joined. */
   wave(px: number, py: number, all: boolean) {
     for (let i = 0; i < (all ? 4 : 1); i++) this.ripples.push({ x: px, y: py, t: this.time + i * 1.5, all });
   }
@@ -1151,6 +1172,19 @@ export class View {
       x.setLineDash([5, 5]);
       x.stroke();
       x.setLineDash([]);
+    }
+    // From high up a site is only a small mark, so that robots stand out from what they pass.
+    if (game.cam.z < 3.6 && !sel && !hov && s.state === 'done' && s.cond > 10 && (s.kind === 'generator' || s.kind === 'shelter')) {
+      x.beginPath();
+      if (s.kind === 'generator') x.moveTo(px, py - 5), x.lineTo(px, py + 5);
+      else x.moveTo(px - 4, py + 2), x.lineTo(px, py - 3), x.lineTo(px + 4, py + 2);
+      x.lineWidth = 3.4;
+      x.strokeStyle = 'rgba(11,15,18,.9)';
+      x.stroke();
+      x.lineWidth = 1.5;
+      x.strokeStyle = C.net;
+      x.stroke();
+      return;
     }
     const r = Math.max(4.5, Math.min(9, game.cam.z * 0.7));
     if (sel || hov) {

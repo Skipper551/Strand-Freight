@@ -109,12 +109,12 @@ function Title() {
 
 // The frame around the map -----------------------------------------------------------------------
 
-let strip: { at: string; list: { g: GoodId; days: number; used: number; dry: number; of: number }[] } = { at: '', list: [] };
+let strip: { at: string; list: { g: GoodId; days: number; soon: number; first: string; used: number; dry: number; of: number }[] } = { at: '', list: [] };
 /** Days of stock for every good, worked out once per game quarter hour. */
 function stocks() {
   const s = game.sim;
   const at = `${s.s.seed}/${Math.floor(s.min / 15)}/${s.version}`;
-  if (strip.at !== at) strip = { at, list: flows(s).map((f) => ({ g: f.good, days: f.days, used: f.used, dry: f.users.filter((u) => u.days < 0.5).length, of: f.users.length })) };
+  if (strip.at !== at) strip = { at, list: flows(s).map((f) => ({ g: f.good, days: f.days, soon: f.users[0]?.days ?? 0, first: f.users[0]?.p.name ?? '', used: f.used, dry: f.users.filter((u) => u.days < 0.5).length, of: f.users.length })) };
   return strip.list;
 }
 
@@ -157,18 +157,20 @@ function Top() {
           <br />
           in stock
         </span>
-        {stocks().map(({ g: k, days, used, dry, of }) => (
+        {stocks().map(({ g: k, days, soon, first, used, dry, of }) => (
           <button
             key={k}
-            class={`gd ${used ? '' : 'idle'} ${used && (days < 1 || dry > of / 3) ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
-            title={used ? `${GOODS[k].name}: ${days.toFixed(1)} days in stock on average where it is used${dry ? `. ${dry} of ${of} places have next to none` : ''}` : `${GOODS[k].name}: nobody connected needs it yet`}
+            class={`gd ${used ? '' : 'idle'} ${used && days < 1 ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
+            title={used ? `${GOODS[k].name}: ${days.toFixed(1)} days in stock on average. ${dry ? `${dry} of the ${of} places that use it ${dry > 1 ? 'have' : 'has'} next to none, ${first} least` : `${first} has the least, ${soon.toFixed(1)} days`}` : `${GOODS[k].name}: nobody connected needs it yet`}
             aria-label={GOODS[k].name}
             onClick={() => g.select(g.sel?.id === k ? null : { kind: 'good', id: k })}
           >
             <Good g={k} />
             <b>{used ? (days > 9 ? '9+' : days.toFixed(1)) : ''}</b>
             <i>
-              <u style={{ width: `${used ? Math.min(1, days / 4) * 100 : 0}%` }} />
+              {Array.from({ length: used ? of : 0 }, (_, i) => (
+                <u key={i} class={i < dry ? 'out' : ''} />
+              ))}
             </i>
           </button>
         ))}
@@ -246,7 +248,7 @@ function Signals() {
   const g = game;
   const list = g.alerts();
   if (!list.length) return null;
-  const show = g.tray() ? 1 : 4;
+  const show = g.tray() ? 1 : 3;
   const rest = list.length - show;
   return (
     <div class={`sigs ${g.tab ? 'in' : ''}`}>

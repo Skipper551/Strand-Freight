@@ -2,7 +2,7 @@ import { FIRST, placeCentre } from './sim/centre';
 import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
 import { alerts, offLane, type Act, type Alert } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
-import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
+import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, staff, type Snap } from './sim/commands';
 import { Builder, setBot } from './sim/bot';
 import { alongs, pack, planBoth, planTrip, rankSources, type Along, type TripPlan } from './sim/dispatch';
 import { laneAccess, laneTrouble, surveyLine, surveySpans, type Survey, type Trouble } from './sim/explain';
@@ -218,6 +218,12 @@ class Game {
   start(seed: number, slot: Slot = 'mine') {
     this.enter(newGame(seed), slot);
     this.speed = 1;
+    // Both ends of the first delivery have to be in sight, wherever this region put them.
+    const [h, ...rest] = this.sim.s.places;
+    const near = rest.reduce((a, b) => (Math.hypot(b.x - h.x, b.y - h.y) < Math.hypot(a.x - h.x, a.y - h.y) ? b : a));
+    this.show([h, near], 13, 150);
+    if (this.camTo) Object.assign(this.cam, { x: this.camTo.x, y: this.camTo.y, z: this.camTo.z ?? 13 });
+    this.camTo = null;
     this.introAt = performance.now();
   }
   /** Opens the network the bot looks after, or gives it a new one. */
@@ -375,7 +381,7 @@ class Game {
   free(edge = false) {
     const t = this.tray();
     // The list of alerts covers the top left corner of the map.
-    const rows = edge ? 0 : Math.min(t ? 1 : 4, this.alerts().length);
+    const rows = edge ? 0 : Math.min(t ? 1 : 3, this.alerts().length);
     return {
       x0: DOCK + (this.tab ? DRAWER : 0),
       y0: 48 + (rows > 1 ? rows * 26 : 0),
@@ -451,6 +457,8 @@ class Game {
         this.tab = 'fleet';
         this.sel = null;
         return this.poke();
+      case 'staff':
+        return this.staff(a.id!);
       case 'crews':
       case 'routine':
         this.tab = 'routine';
@@ -463,6 +471,14 @@ class Game {
         return this.useTool('generator');
       default:
     }
+  }
+  /** Sends the robots nobody is using to work in a group. */
+  staff(id: string) {
+    const n = staff(this.sim, id);
+    const q = this.sim.s.groups.find((c) => c.id === id)!;
+    sfx('lane');
+    this.say(n ? `${n} robot${n > 1 ? 's' : ''} now work${n > 1 ? '' : 's'} for ${q.name}` : 'Every robot has work already', n ? 'good' : 'bad');
+    this.poke();
   }
   /** Opens a lane at its worst stretch with both ends of a way around it already set. */
   detour(id: string) {
@@ -492,6 +508,7 @@ class Game {
     const risk = (cells: number[]) => cells.reduce((a, c) => a + sim.muleAt(c), 0);
     const was = risk([...sim.geo(l).cell.slice(t.from, t.to + 1)]) * l.step;
     let last = '';
+    let best: { ends: [Pt, Pt]; risk: number } | null = null;
     for (const pad of [10, 24, 45, 80]) {
       const [i, j] = [Math.max(0, t.from - pad), Math.min(n - 1, t.to + pad)];
       if (last === `${i}/${j}`) break;
@@ -500,10 +517,14 @@ class Game {
       if (!way || way.length < 2) continue;
       const line = resample(smoothRoute(sim, way, this.cost()), 3);
       if (laneAccess(sim, line)[this.laneType]) continue;
-      if (t.kind === 'mule' && risk([...laneGeo(sim.terrain, line).cell]) * line.step > was * 0.5) continue;
-      return [pt(i), pt(j)];
+      if (t.kind !== 'mule') return [pt(i), pt(j)];
+      // The first way that keeps well clear will do. Failing that, the one that goes least near them.
+      const now = risk([...laneGeo(sim.terrain, line).cell]) * line.step;
+      if (now < (best?.risk ?? was * 0.5)) best = { ends: [pt(i), pt(j)], risk: now };
+      if (now < was * 0.08) break;
     }
-    return null;
+    if (best && best.risk >= was * 0.08) this.say('This way still passes the edge of their ground. Click further out to keep clear of it');
+    return best?.ends ?? null;
   }
   private linePts(pts: number[]): Pt[] {
     const out: Pt[] = [];
