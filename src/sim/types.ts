@@ -45,6 +45,37 @@ export interface Place {
   flow?: Record<'docks' | 'bays' | 'benches', { busy: number; queue: number }>;
   /** distribution centres only */
   dc?: Centre;
+  /** expansions, and how many times each has been built */
+  works?: Record<string, number>;
+  /** undertakings that were kept here, and what the region has from them */
+  gifts?: Record<string, number>;
+  /** what it is gathering materials for or building */
+  plan?: Plan | null;
+  /** how much more everyone needs than on the day the last place joined */
+  appetite?: number;
+}
+/** An expansion or a promised undertaking, from the first crate to the last day of work. */
+export interface Plan {
+  kind: 'expand' | 'ask';
+  what: string;
+  need: Stock;
+  got: Stock;
+  /** 0..1 crew progress, once everything is there */
+  progress: number;
+  /** minutes of work */
+  crew: number;
+  from: number;
+  until?: number;
+}
+/** Something large that a place asks for. */
+export interface Ask {
+  id: string;
+  node: string;
+  what: string;
+  need: Stock;
+  /** the offer stands until then */
+  until: number;
+  days: number;
 }
 /** Module counts of a distribution centre. Storage comes in blocks. */
 export interface Mods {
@@ -369,7 +400,10 @@ export interface State {
   trains: Train[];
   wild: Wild;
   log: LogEntry[];
-  stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[] };
+  stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[]; asks?: { done: number; failed: number; last?: { node: string; what: string; ok: boolean } } };
+  /** what places are asking for, two at a time */
+  asks?: Ask[];
+  nextAsk?: number;
   milestones: Record<string, number>;
 }
 

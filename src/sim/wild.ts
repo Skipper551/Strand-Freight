@@ -1,6 +1,7 @@
 import { DAY } from './const';
 import { loseCargo } from './economy';
 import { GOODS } from './goods';
+import { inCare } from './growth';
 import { Rng } from './rng';
 import type { Sim } from './sim';
 import { cellAt, Ground, H, inMap, N, W, type Terrain } from './terrain';
@@ -224,7 +225,7 @@ function campSpot(sim: Sim, from?: Camp): { x: number; y: number; score: number 
     const y = from ? from.y + sim.rng.range(-80, 80) : sim.rng.range(12, H - 12);
     if (!inMap(x, y) || x < 8 || y < 8 || x > W - 8 || y > H - 8) continue;
     if (sim.terrain.ground[cellAt(x, y)] >= Ground.Shallow || sim.terrain.slope[cellAt(x, y)] > 26) continue;
-    if (sim.s.places.some((p) => Math.hypot(p.x - x, p.y - y) < (p.id === 'p0' ? 24 : 17))) continue;
+    if (sim.s.places.some((p) => Math.hypot(p.x - x, p.y - y) < (p.id === 'p0' ? 24 : 17)) || inCare(sim, 'watch', x, y)) continue;
     if (sim.s.wild.camps.some((c) => c !== from && Math.hypot((c.next?.x ?? c.x) - x, (c.next?.y ?? c.y) - y) < 55)) continue;
     const score = traffic(sim, x, y);
     if (!best || score > best.score) best = { x, y, score };

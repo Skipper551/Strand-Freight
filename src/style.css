@@ -125,6 +125,7 @@ button.msg:hover { color: var(--bone); }
 .moment { position: absolute; left: 0; right: 0; top: 24%; display: grid; justify-items: center; gap: 4px; padding: 18px 0 20px; pointer-events: none; text-align: center; background: linear-gradient(90deg, transparent, rgba(10, 14, 16, 0.78) 30% 70%, transparent); animation: moment 6.5s both; }
 .moment b { font: 300 var(--t5)/34px var(--sans); color: var(--gold); }
 .moment span { color: var(--bone); }
+.moment.bad b { color: var(--coral); }
 @keyframes moment { 0% { opacity: 0; transform: translateY(8px); } 8%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 .fc { width: 330px; display: grid; grid-template-columns: 1fr 130px auto; gap: 12px; align-items: center; margin-right: 16px; }
 .fc .t { font-size: var(--t1); text-align: right; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -216,6 +217,37 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .tick.on { color: var(--bone); }
 .tick.on i { background: var(--ice); border-color: var(--ice); box-shadow: inset 0 0 0 2px var(--ink); }
 
+/* Expansions and promises */
+.plan { margin: 10px 0 4px; padding: 10px 12px 8px; background: rgba(240, 171, 78, 0.07); box-shadow: inset 2px 0 var(--gold); }
+.plan.late { background: rgba(240, 122, 102, 0.08); box-shadow: inset 2px 0 var(--coral); }
+.plan.ask { background: rgba(196, 212, 216, 0.06); box-shadow: inset 2px 0 var(--hair2); }
+.plan .hd { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.plan .hd b { font-size: var(--t3); line-height: 24px; color: var(--gold); }
+.plan.ask .hd b { color: var(--bone); }
+.plan .hd em { font: 400 var(--t1)/16px var(--mono); color: var(--dim); white-space: nowrap; }
+.plan .hd em.bad { color: var(--coral); }
+.plan .hint { margin: 4px 0; }
+.plan .stock.mat { grid-template-columns: 18px 88px minmax(24px, 1fr) auto auto; }
+.plan .stock.mat .r { min-width: 52px; }
+.plan .costs { margin: 6px 0 2px; }
+.plan .go { width: 100%; height: 34px; margin: 8px 0 4px; }
+.plan .crew { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; margin: 6px 0; font-size: var(--t1); color: var(--dim); }
+.plan .acts { display: flex; gap: 18px; margin: 6px 0 2px; font-size: var(--t1); }
+.plan .acts .a, .plan .hd .a { color: var(--dim); }
+.plan .acts .a:hover, .plan .hd .a:hover { color: var(--bone); }
+.costs .bad { color: var(--coral); }
+.way { display: grid; grid-template-columns: 18px 1fr auto; gap: 2px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--hair); }
+.way p { line-height: 18px; }
+.way p b { font-weight: 400; }
+.way p em { margin-left: 6px; padding: 0 4px; border: 1px solid var(--hair2); font: 400 var(--t1)/16px var(--mono); color: var(--dim); }
+.way p span { display: block; font-size: var(--t1); color: var(--dim); }
+.way > button { height: 30px; padding: 0 12px; border: 1px solid var(--hair2); }
+.way > button:hover:not(:disabled) { border-color: var(--gold); color: #ffe0b0; }
+.way > button:disabled { border-color: transparent; color: var(--dim); }
+.way .costs { grid-column: 2 / 4; font-size: var(--t1); }
+.way.on { margin: 0 -12px; padding: 8px 12px; background: var(--pick); box-shadow: inset 2px 0 var(--ice); }
+h3.first { margin-top: 6px; }
+
 /* Orders and log */
 .ord { display: grid; grid-template-columns: 18px 28px 1fr auto 46px; gap: 10px; align-items: center; width: calc(100% + 16px); margin: 0 -8px; padding: 0 8px; height: 44px; border-bottom: 1px solid var(--hair); }
 .ord u { display: block; text-decoration: none; font-size: var(--t1); line-height: 16px; color: var(--dim); }
@@ -290,6 +322,13 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .ctl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding-top: 6px; }
 .ctl button { height: 32px; border: 1px solid var(--hair2); text-align: center; font-size: var(--t1); }
 .ctl button:hover { border-color: var(--ice); }
+
+.unit p.bad { color: var(--coral); }
+.slack { display: grid; gap: 6px; justify-items: start; padding: 8px 10px; background: rgba(196, 212, 216, 0.06); font-size: var(--t1); line-height: 18px; }
+.slack p { color: var(--dim); }
+.slack b { font-weight: 400; color: var(--bone); }
+.slack button { height: 30px; padding: 0 12px; border: 1px solid var(--hair2); }
+.slack button:hover { border-color: var(--ice); }
 
 /* Robot */
 .model { display: block; width: 100%; margin: 6px 0 0; }

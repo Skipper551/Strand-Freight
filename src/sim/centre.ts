@@ -1,5 +1,6 @@
 import { siteName } from './build';
-import { useMul } from './economy';
+import { bulk, useMul } from './economy';
+import { makesOf, planLack } from './growth';
 import { GOOD_IDS, GOODS, type GoodId, type Stock } from './goods';
 import { defOf } from './places';
 import type { Sim } from './sim';
@@ -105,7 +106,7 @@ export function holds(sim: Sim, p: Place): GoodId[] {
   let out = sim.holdCache.get(key);
   if (!out) {
     const all = serves(sim, p.id);
-    out = GOOD_IDS.filter((g) => all.some((q) => (defOf(q.key).uses[g] ?? 0) > (defOf(q.key).makes[g] ?? 0)));
+    out = GOOD_IDS.filter((g) => all.some((q) => (defOf(q.key).uses[g] ?? 0) > makesOf(q, g) || q.plan?.need[g]));
     sim.holdCache.set(key, out);
   }
   return out;
@@ -118,7 +119,7 @@ export function holds(sim: Sim, p: Place): GoodId[] {
 function lean(sim: Sim, q: Place, g: GoodId): number {
   const makes = (id: string) => {
     const p = sim.place(id);
-    return !!p && !p.dc && p.joined && (defOf(p.key).makes[g] ?? 0) > (defOf(p.key).uses[g] ?? 0);
+    return !!p && !p.dc && p.joined && makesOf(p, g) > (defOf(p.key).uses[g] ?? 0);
   };
   for (const o of sim.s.standing) if ((o.a === q.id && makes(o.b)) || (o.b === q.id && makes(o.a))) return 0.15;
   for (const l of sim.s.rails) if ((l.a === q.id && makes(l.b)) || (l.b === q.id && makes(l.a))) return 0.15;
@@ -136,7 +137,7 @@ export function otherWay(sim: Sim, p: Place, g: GoodId, not: string): boolean {
     for (const id of partners(sim, list[k])) {
       const q = id === not || list.includes(id) ? undefined : sim.place(id);
       if (!q?.joined && !q?.dc) continue;
-      if (!q.dc && (defOf(q.key).makes[g] ?? 0) > (defOf(q.key).uses[g] ?? 0)) found = true;
+      if (!q.dc && makesOf(q, g) > (defOf(q.key).uses[g] ?? 0)) found = true;
       list.push(id);
     }
   sim.steady.set(key, found ? 1 : 0);
@@ -151,7 +152,8 @@ export function through(sim: Sim, p: Place, g: GoodId, not: string): number {
   n = 0;
   for (const q of serves(sim, p.id, not)) {
     const d = defOf(q.key);
-    const short = ((d.uses[g] ?? 0) * useMul(q, g) - (d.makes[g] ?? 0)) * q.size;
+    // Something being built has to arrive within a couple of days.
+    const short = Math.max(0, ((d.uses[g] ?? 0) * useMul(q, g) - makesOf(q, g)) * bulk(q)) + planLack(q, g) / 2;
     if (short > 0) n += short * lean(sim, q, g);
   }
   sim.steady.set(key, n);
@@ -183,7 +185,7 @@ export function pull(sim: Sim, p: Place, g: GoodId, not: string): number {
   for (const id of partners(sim, p.id)) {
     const q = id === not ? undefined : sim.place(id);
     if (!q?.joined) continue;
-    const gap = q.dc ? shareOf(sim, q, g) + pull(sim, q, g, p.id) : (defOf(q.key).uses[g] ?? 0) * useMul(q, g) > (defOf(q.key).makes[g] ?? 0) ? sim.target(q, g) * lean(sim, q, g) : 0;
+    const gap = q.dc ? shareOf(sim, q, g) + pull(sim, q, g, p.id) : (defOf(q.key).uses[g] ?? 0) * useMul(q, g) > makesOf(q, g) || planLack(q, g) ? sim.target(q, g) * lean(sim, q, g) : 0;
     n += Math.max(0, gap - (q.stock[g] ?? 0) - sim.due(q.id, g));
   }
   sim.flowCache.set(key, n);
@@ -208,7 +210,7 @@ export function noteTrip(sim: Sim, p: Place, dst: string, items: Item[]) {
   if (sim.place(dst)?.kind !== 'settlement') return;
   const to = sim.place(dst)!;
   const km = (q: Place) => Math.hypot(q.x - to.x, q.y - to.y) / 10;
-  const far = Math.min(...sim.s.places.filter((q) => q.joined && !q.dc && q !== to && (defOf(q.key).makes[g] ?? 0) > (defOf(q.key).uses[g] ?? 0)).map(km), 1e9);
+  const far = Math.min(...sim.s.places.filter((q) => q.joined && !q.dc && q !== to && makesOf(q, g) > (defOf(q.key).uses[g] ?? 0)).map(km), 1e9);
   if (far >= 1e9) return;
   const u = (p.dc.use ??= { crates: 0, near: 0, far: 0 });
   // Older loads fade, so the figure follows what the centre does now.

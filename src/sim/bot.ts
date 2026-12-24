@@ -1,8 +1,10 @@
 import { extend, limits, placeCentre } from './centre';
 import { amount, GOODS, type GoodId } from './goods';
 import { flows, verdict } from './flow';
+import { accept, ASKS, cannotExpand, expand, EXPANSIONS, expansionCost, gainOf, hardest, planName, planShare, promised, type AskKind } from './growth';
 import { defOf } from './places';
 import { isFree } from './robots';
+import { reaches } from './crew';
 import { campReach } from './wild';
 import { addGroup, addLane, addStanding, removeLane, removeStanding, assemble, buildAt, knows, sendHaul, setGroup, snapTo } from './commands';
 import { pack, planTrip, tripTime } from './dispatch';
@@ -112,6 +114,8 @@ export function mind(sim: Sim): string {
     const v = verdict(sim, dry);
     if (v.tone !== 'ok') out.push(`${dry.days < 0.3 ? be(dry.good, 'is nearly gone', 'are nearly gone') : be(dry.good, 'is short', 'are short')}. ${v.head} ${v.text}`.trim());
   }
+  for (const p of s.places)
+    if (p.plan) out.push(p.plan.progress ? `A crew is at work on ${planName(p.plan).toLowerCase()} in ${p.name}.` : `Hauling materials to ${p.name} for ${planName(p.plan).toLowerCase()}: ${Math.round(planShare(p.plan) * 100)}% there.`);
   const free = s.robots.filter(isFree).length;
   if (free > idleLimit(sim)) out.push(`${free} robots are free, so it assembles no more for now.`);
   const train = s.trains.filter((t) => !t.at && t.cargo.length).sort((a, b) => a.s - b.s)[0];
@@ -150,6 +154,8 @@ export class Builder {
   build = true;
   /** whether it builds distribution centres */
   centres = true;
+  /** types it assembles in turn, when that is not left to it */
+  mix: RobotType[] | null = null;
   constructor(public sim: Sim, public verbose = false) {
     sim.s.bot ??= takeStock(sim);
   }
@@ -177,7 +183,7 @@ export class Builder {
     this.robots();
     // A place that joins is the best news there is, so nothing else is said over it.
     if (this.joins()) return;
-    void (this.reach() || (this.build && ((this.centres && this.centre()) || this.track() || this.trains() || this.shelter() || this.paveOne())) || this.goAround() || this.sumUp());
+    void (this.reach() || this.grow() || (this.build && ((this.centres && this.centre()) || this.track() || this.trains() || this.shelter() || this.paveOne())) || this.goAround() || this.sumUp());
   }
 
   private joins(): boolean {
@@ -191,6 +197,33 @@ export class Builder {
       news = true;
     }
     return news;
+  }
+
+  /** Promises what the network can keep, and enlarges whatever makes too little. */
+  private grow(): boolean {
+    const { sim } = this;
+    const s = sim.s;
+    if (s.asks?.length && !promised(sim)) {
+      const best = s.asks.map((a) => ({ a, p: sim.place(a.node)!, h: hardest(sim, a.need) })).filter((q) => !q.p.plan && q.h.days < 2).sort((x, y) => x.h.days - y.h.days)[0];
+      if (best && !accept(sim, best.a.id)) {
+        const k = ASKS[best.a.what as AskKind];
+        this.say(`Promised ${best.p.name} its ${k.name.toLowerCase()}`, `${k.gain(best.p)}. ${best.h.text}`, best.p);
+        return true;
+      }
+    }
+    const busy = s.places.filter((p) => p.plan?.kind === 'expand').length;
+    if (busy >= 2 || s.places.filter((p) => p.joined && !p.dc).length < 4) return false;
+    for (const f of flows(sim).filter((q) => q.used && q.made < q.used * 1.08).sort((a, b) => a.made / a.used - b.made / b.used)) {
+      const best = EXPANSIONS.filter((e) => e.good === f.good)
+        .map((e) => ({ e, p: s.places.find((q) => q.key === e.at)! }))
+        .filter((q) => !cannotExpand(q.p) && hardest(sim, expansionCost(q.p, q.e)).days < 2)
+        .sort((a, b) => gainOf(b.p, b.e) - gainOf(a.p, a.e))[0];
+      if (!best || expand(sim, best.p.id, best.e.key)) continue;
+      const n = Math.round(gainOf(best.p, best.e));
+      this.say(`Expanding ${best.e.what} at ${best.p.name}`, `The network makes ${Math.round(f.made)} ${GOODS[f.good].name.toLowerCase()} a day and needs ${Math.round(f.used)}. This ${best.e.add ? `adds ${n}` : `saves ${n}`} a day`, best.p);
+      return true;
+    }
+    return false;
   }
 
   /** Once a day, when nothing else happened for a while: how the network did. */
@@ -285,17 +318,8 @@ export class Builder {
   private trade() {
     const { sim, me } = this;
     const s = sim.s;
-    // Bases joined by running trains leave the long haul to them.
-    const railed = (a: string, b: string) => {
-      const seen = [a];
-      for (let i = 0; i < seen.length; i++)
-        for (const l of s.rails) {
-          const o = l.a === seen[i] ? l.b : l.b === seen[i] ? l.a : '';
-          if (o && !seen.includes(o) && isOpen(sim, l) && s.trains.some((t) => t.line === l.id && t.state !== 'assembly')) seen.push(o);
-        }
-      return seen.includes(b);
-    };
-    const pair = (a: Place, b: Place) => this.hub(a) === b || this.hub(b) === a || (this.hub(a) === a && this.hub(b) === b && !railed(a.id, b.id));
+    // Trains take what fits on them, and robots the rest.
+    const pair = (a: Place, b: Place) => this.hub(a) === b || this.hub(b) === a || (this.hub(a) === a && this.hub(b) === b);
     for (const o of s.standing.filter((q) => me.orders.includes(q.id) && !pair(sim.place(q.a)!, sim.place(q.b)!))) removeStanding(sim, o.id);
     me.orders = me.orders.filter((id) => s.standing.some((q) => q.id === id));
     for (const c of s.places) {
@@ -423,7 +447,7 @@ export class Builder {
       if (this.me.done.includes(key)) continue;
       const l = layRail(sim, q, b);
       if (typeof l === 'string') this.once(key);
-      else this.say(`Laying ${(l.pts.length / 20).toFixed(1)} km of track from ${q.name} to ${b.name}`, 'A train carries what dozens of robots would, and timefall does not touch its cargo', b);
+      else this.say(`Laying ${(l.pts.length / 20).toFixed(1)} km of track from ${q.name} to ${b.name}`, 'A train carries as much as ten robots, and timefall does not touch its cargo', b);
       return true;
     }
     return false;
@@ -444,7 +468,7 @@ export class Builder {
         return true;
       }
       if (s.trains.filter((t) => t.line === r.id).length < 2 && !buildTrain(sim, r.id, r.a)) {
-        this.say(`Assembling a train for ${r.name}`, s.trains.filter((t) => t.line === r.id).length > 1 ? 'A second one keeps goods moving while the first is at the far end' : 'The track is open, and one train carries what dozens of robots would', end);
+        this.say(`Assembling a train for ${r.name}`, s.trains.filter((t) => t.line === r.id).length > 1 ? 'A second one keeps goods moving while the first is at the far end' : 'The track is open, and one train carries as much as ten robots', end);
         return true;
       }
     }
@@ -453,10 +477,15 @@ export class Builder {
 
   private robots() {
     const { sim } = this;
-    const mix: RobotType[] = ['light', 'heavy', 'light', 'heavy', 'heavy'];
+    // Coursers are the fastest by far, but only where the ground lets them through.
+    const mix = this.mix ?? (['light', 'heavy', 'heavy', 'wheeled', 'wheeled'] as RobotType[]);
     if (sim.s.robots.length >= sim.fleetCap() || sim.s.robots.filter(isFree).length > idleLimit(sim)) return;
     const t = mix[sim.s.robots.length % mix.length];
-    for (const b of sim.cities()) if (!b.yard.length && (b.stock.parts ?? 0) > 8 && !assemble(sim, b.id, t)) break;
+    for (const b of sim.cities()) {
+      if (b.yard.length || (b.stock.parts ?? 0) <= 8) continue;
+      const rolls = t !== 'wheeled' || !!this.mix || reaches(sim, t, b.id).n > 0;
+      if (!assemble(sim, b.id, rolls ? t : 'heavy')) break;
+    }
   }
 
   /** Marks a centre between two settlements that are close to each other and far from any city. */

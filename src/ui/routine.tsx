@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
-import { STALLED } from '../sim/alerts';
+import { slack, stalled, takeUp } from '../sim/crew';
 import { addGroup, KNOWN_AT, knows, removeGroup, removeStanding, spareCrew, staffLabel, standingOpen } from '../sim/commands';
 import { GOOD_IDS, type GoodId } from '../sim/goods';
 import type { Group, Standing } from '../sim/types';
@@ -127,7 +127,7 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
   const nobody = !!crew && !s.s.robots.some((r) => r.group === crew.id);
   const free = nobody ? spareCrew(s, o.group).length : 0;
   const note = nobody ? `${crew!.name} has no robots, so nobody works this` : o.note;
-  const bad = (nobody || STALLED.test(o.note)) && !o.paused;
+  const bad = (nobody || stalled(s, o)) && !o.paused;
   const on = g.openOrder === o.id;
   return (
     <>
@@ -172,6 +172,7 @@ function GroupHead({ q }: { q: Group }) {
   const [open, setOpen] = useState(false);
   const mine = s.s.robots.filter((r) => r.group === q.id);
   const busy = mine.filter((r) => r.job).length;
+  const lazy = slack(s, q);
   const tick = (k: 'build' | 'rescue' | 'spare' | 'cover', t: string) => (
     <button class={`tick ${q[k] ? 'on' : ''}`} role="checkbox" aria-checked={q[k]} onClick={() => ((q[k] = !q[k]), poke())}>
       <i />
@@ -188,6 +189,24 @@ function GroupHead({ q }: { q: Group }) {
         </span>
         <em>{open ? 'Done' : 'Settings'}</em>
       </button>
+      {lazy && (
+        <div class="slack">
+          <p>
+            <b>{lazy.free} idle.</b> {lazy.why}.
+          </p>
+          {lazy.act && (
+            <button
+              onClick={() => {
+                const { robots, to } = lazy.act!;
+                takeUp(lazy.act!);
+                g.say(to ? `${many(robots.length, 'robot')} now work${robots.length === 1 ? 's' : ''} for ${to.name}` : `${q.name} has more to do now`, 'good');
+              }}
+            >
+              {lazy.act.label}
+            </button>
+          )}
+        </div>
+      )}
       {open && (
         <div class="form">
           <Row k="Name">

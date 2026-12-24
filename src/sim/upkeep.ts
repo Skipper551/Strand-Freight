@@ -6,6 +6,7 @@ import { cellAt } from './terrain';
 import type { Struct } from './types';
 import { btAt, btClears } from './wild';
 import { crewSpot } from './build';
+import { inCare } from './growth';
 
 /** Below this a site asks for repair materials. */
 export const FIX_AT = 70;
@@ -34,7 +35,7 @@ export function upkeepHour(sim: Sim) {
     const before = s.cond;
     const m = s.pts ? (s.pts.length >> 2) * 2 : -1;
     const wet = sim.rainAt(m < 0 ? cellAt(s.x, s.y) : cellAt(s.pts![m], s.pts![m + 1]));
-    s.cond = Math.max(0, s.cond - wet * WEAR[s.kind] - AGE / 24);
+    s.cond = Math.max(0, s.cond - (wet * WEAR[s.kind] + AGE / 24) * (inCare(sim, 'roads', s.x, s.y) ? 0.25 : 1));
     if (before > BROKEN && s.cond <= BROKEN) {
       changed = true;
       if (s.kind !== 'road') sim.log('bad', `${s.name} has failed and needs repair`, { ref: s.id });

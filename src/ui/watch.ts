@@ -1,5 +1,6 @@
 import { game } from '../game';
 import type { View } from '../render/view';
+import { ASKS, type AskKind, oneOf } from '../sim/growth';
 import { H, W } from '../sim/terrain';
 import { ambience, sfx, type Sfx } from './audio';
 
@@ -8,6 +9,8 @@ let seen = 0;
 let joined = 0;
 let all = 0;
 let cap = 0;
+let kept = 0;
+let offers = '';
 let had = new Map<string, [number, number]>();
 const last: Partial<Record<Sfx, number>> = {};
 /** At high speed news comes thick and fast, so each kind of sound has a shortest gap. */
@@ -18,6 +21,7 @@ const every = (k: Sfx, ms: number) => {
   sfx(k);
 };
 
+const tally = () => (game.sim.s.stats.asks?.done ?? 0) + (game.sim.s.stats.asks?.failed ?? 0);
 /** Turns what just happened in the region into sounds, and into a wave of light when a place joins. */
 export function watch(view: View) {
   const s = game.sim;
@@ -29,6 +33,8 @@ export function watch(view: View) {
     all = s.s.milestones.all ?? 0;
     game.finale = false;
     cap = s.fleetCap();
+    kept = tally();
+    offers = s.s.asks?.[0]?.id ?? '';
     had = new Map(s.s.places.map((p) => [p.id, [p.trust, p.received]]));
     return;
   }
@@ -36,7 +42,8 @@ export function watch(view: View) {
   for (let i = s.s.log.length - 1; i >= 0 && s.s.log[i].t > seen; i--) {
     const l = s.s.log[i];
     if (l.kind === 'bad') k = 'warn';
-    else if (l.kind === 'good' && k !== 'warn') k = / is running| opened| is open| is finished/.test(l.text) ? 'built' : (k ?? 'good');
+    if (!game.botOn && / has expanded /.test(l.text)) game.say(l.text, 'good');
+    else if (l.kind === 'good' && k !== 'warn') k = / is running| opened| is open| is finished| has expanded/.test(l.text) ? 'built' : (k ?? 'good');
   }
   seen = s.min;
   if (on.length > joined) {
@@ -54,6 +61,27 @@ export function watch(view: View) {
   } else if (k) every(k, k === 'warn' ? 5000 : 2500);
   joined = on.length;
   all = s.s.milestones.all ?? 0;
+  if (tally() !== kept) {
+    kept = tally();
+    const l = s.s.stats.asks?.last;
+    const p = l && s.place(l.node);
+    if (p) {
+      const a = ASKS[l.what as AskKind];
+      if (l.ok) {
+        view.wave(p.x, p.y, false);
+        sfx('join');
+        game.tell(`${p.name} has its ${a.name.toLowerCase()}`, a.gain(p));
+        cap = s.fleetCap();
+      } else game.tell(`The promise to ${p.name} is broken`, `No ${a.name.toLowerCase()}. People leave, and it trusts you less`, true);
+    }
+  }
+  const o = s.s.asks?.[0]?.id ?? '';
+  if (o && o !== offers && !game.botOn) {
+    const [a, b] = s.s.asks!;
+    game.tell(`${s.nameOf(a.node)} and ${s.nameOf(b.node)} ask for something`, `${oneOf(a.what)[0].toUpperCase()}${oneOf(a.what).slice(1)}, or ${oneOf(b.what)}. You can promise one of them, under Orders`);
+    every('good', 2500);
+  }
+  offers = o;
   if (s.fleetCap() > cap) {
     cap = s.fleetCap();
     if (!game.botOn && !game.toast?.text.includes('set off')) game.say(`Your deliveries count: ${cap} robots allowed now`, 'good');

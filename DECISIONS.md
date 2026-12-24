@@ -138,3 +138,34 @@ Newest last. Each entry is a call made without asking, and why.
 72. **The bot says what it waits for between its moves,** announces every place that joins, and sums up each day. It
     used to go silent for up to eleven minutes. It stops adding robots when a quarter of them are free.
 73. **The bot marks shelters on busy lanes,** and paves only lanes somebody walks.
+
+## Version 2: the rework
+
+A fresh agent played and read the whole game from top to bottom. Its main finding was that by day 15 the network ran
+itself: no decision was left, one train did the work of 130 robots, and most of the fleet stood idle. The rework follows
+its list, most important first.
+
+74. **A new network opens with your base and the first place to supply both in view,** and the map fades into fog at its
+    edges.
+75. **Three alerts are shown at most,** and a group without robots has a button that sends it the idle ones.
+76. **The figures along the top are average days in stock,** with one tick for each place that uses the good, coral when
+    that place has next to none. The worst place alone read 0.0 nearly all the time.
+77. **Places can be expanded.** There are 17 ways, each at one place, for one good, paid for in goods hauled there. None
+    needs the good it makes, so a shortage never blocks its own cure. "Too little is made" now comes with a decision.
+78. **Places ask for something large, two at a time, and you can promise one.** It has four days. Kept, the region has it
+    for good: a bigger town, room for 8 more robots, a new base, a stretch without MULEs, or works that last four times
+    longer. Missed or called off, people leave and trust falls by 18. At most one of the goods is made at the place that
+    asks, so it always comes down to hauling.
+79. **Once everyone is connected, needs rise by a tenth of the first day's each day.** Before, only the ceiling on size
+    rose, so a finished network never came under pressure again. A town twice the size also uses nearly three times as
+    much.
+80. **A train carries 800 kg at about three times walking pace,** the work of some ten robots. It was 6,000 kg, the work
+    of 130, which left 40 to 68 of 80 robots idle. It costs a third less now.
+81. **Lost cargo costs trust by how much of the waiting goods it was,** not a flat amount per load.
+82. **A group that stands about says why, with one button that puts it to work:** move them to a group that is short of
+    hands, resume paused orders, or fill places up. The assembly list says how many places each type can reach from there
+    on your lanes. An order counts as stalled only when nobody at all can work it.
+
+Measured with the bot over 24 to 28 days, seeds 1, 3 and 7: all places join between day 12 and 21, 0 to 4 of 140 robots
+stand idle, and 7 or 8 promises are kept with 0 or 1 missed. Left alone from day 16, one town is below 80% supplied two
+days later. A mixed fleet delivers 57 to 96% more on day 24 than a fleet of any single type.

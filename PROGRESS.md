@@ -23,8 +23,14 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 - Stage 7 (a bot plays the network while you watch), asked for by the user: done and playtested, findings fixed
   (decisions 60 to 63, 72 and 73). The bot is src/sim/bot.ts, its card src/ui/bot.tsx, the view that follows it
   src/ui/tour.ts.
-- Version 2, asked for by the user: a fresh agent reviews the whole game from top to bottom, then whatever holds it back
-  most is reworked, most important first. The review is under way. Nothing is reworked yet.
+- Version 2, asked for by the user: a fresh agent reviewed the whole game, and it is being reworked, most important
+  first (decisions 74 on). Done: the opening view, alerts and stock strip; expansions and promises (src/sim/growth.ts,
+  src/ui/growth.tsx); needs that keep rising; smaller trains; reasons for idle groups (src/sim/crew.ts).
+  Still to do, in this order: night on the map with towns that light up and grow; a choice of ways when laying a lane;
+  roads that matter late; a better reward for the first delivery; then one fresh playtest of all of it.
+- Leave these as they are, the review said: the send form's figures and reasons, plain explanations with a fix button,
+  relief and contours, the gold, ice and coral rules, the exact forecast, the joining moment, one-click routing as the
+  default, and the bot saying why.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 
 ## How to check things

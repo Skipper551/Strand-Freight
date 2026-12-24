@@ -1,13 +1,17 @@
 import { amount, type GoodId, type Stock } from './goods';
 import { centreTick, stow } from './centre';
+import { planTick, RISE, thriftOf, workMul } from './growth';
 import { defOf, type PlaceDef } from './places';
 import { assemble } from './commands';
 import { DAY, type Sim } from './sim';
 import type { Item, Order, Place } from './types';
 
 const def = (p: Place) => defOf(p.key);
+const BULK = 1.5;
 const WEIGHT: Partial<Record<GoodId, number>> = { provisions: 3, medicine: 2 };
 export const MAX_SIZE = { city: 5, settlement: 4, dc: 1 };
+/** As big as a place gets. Everyone being connected gives it more room, and so does each new quarter. */
+export const maxSize = (sim: Sim, p: Place) => MAX_SIZE[p.kind] * (sim.s.milestones.all ? 1.3 : 1) * (1 + 0.2 * (p.gifts?.quarter ?? 0));
 /** Share of every need a place covers by scraping along on its own. */
 const SCROUNGE = 0.35;
 
@@ -24,22 +28,24 @@ export function initialStock(d: PlaceDef, home: boolean): Stock {
 }
 
 export const makeMul = (p: Place, g: GoodId) =>
-  p.effects.reduce((m, e) => (e.makeMul !== undefined && (!e.good || e.good === g) ? m * e.makeMul : m), 1);
+  p.effects.reduce((m, e) => (e.makeMul !== undefined && (!e.good || e.good === g) ? m * e.makeMul : m), workMul(p, g));
 export const useMul = (p: Place, g: GoodId) =>
-  p.effects.reduce((m, e) => (e.useMul !== undefined && (!e.good || e.good === g) ? m * e.useMul : m), 1);
+  p.effects.reduce((m, e) => (e.useMul !== undefined && (!e.good || e.good === g) ? m * e.useMul : m), (p.appetite ?? 1) * thriftOf(p, g));
 
 /** Share of full output a place manages with the inputs it has, 0.35..1. */
 export function inputFactor(p: Place) {
   const d = def(p);
   return 0.35 + 0.65 * (d.needs.reduce((s, g) => s + (p.fill[g] ?? 0.5), 0) / d.needs.length);
 }
+/** How much a place makes and uses, next to one of size 1. A town twice as big gets through nearly three times as much. */
+export const bulk = (p: Place) => p.size ** BULK;
 /** Crates a day made at the moment, before storage limits. */
 export function output(p: Place, g: GoodId) {
-  return (def(p).makes[g] ?? 0) * p.size * inputFactor(p) * (1 + 0.4 * (p.trust / 100)) * makeMul(p, g);
+  return (def(p).makes[g] ?? 0) * bulk(p) * inputFactor(p) * (1 + 0.4 * (p.trust / 100)) * makeMul(p, g);
 }
-export const usage = (p: Place, g: GoodId) => (def(p).uses[g] ?? 0) * p.size * useMul(p, g);
+export const usage = (p: Place, g: GoodId) => (def(p).uses[g] ?? 0) * bulk(p) * useMul(p, g);
 export const storeCap = (p: Place, g: GoodId) =>
-  Math.max(40, (def(p).makes[g] ?? 0) * p.size * 3, (def(p).uses[g] ?? 0) * p.size * 3.5);
+  Math.max(40, (def(p).makes[g] ?? 0) * workMul(p, g) * bulk(p) * 3, usage(p, g) * 3.5);
 
 export function economyTick(sim: Sim, minutes: number) {
   const dt = minutes / DAY;
@@ -78,12 +84,13 @@ export function economyTick(sim: Sim, minutes: number) {
       const room = Math.min(1, Math.max(0, (cap - have) / (0.35 * cap)));
       p.stock[g] = have + output(p, g) * dt * room * (p.joined ? 1 : 0.6);
     }
+    if (minutes) planTick(sim, p, minutes);
     if (p.joined && minutes) {
-      // Once everyone is connected there is no ceiling to stop at: it rises by a twentieth each day.
-      const max = MAX_SIZE[p.kind] * (s.milestones.all ? 1.5 + (0.05 * (sim.min - s.milestones.all)) / 1440 : 1);
+      if (s.milestones.all) p.appetite = (p.appetite ?? 1) + RISE * dt;
+      const max = maxSize(sim, p);
       const push = (p.sat - 0.58) / 0.42;
       const rate = push > 0 ? 0.13 * push * (0.35 + 0.65 * (p.trust / 100)) * Math.max(0, 1 - p.size / max) * 1.6 : 0.05 * push;
-      p.size = Math.min(max, Math.max(0.7, p.size + p.size * rate * dt));
+      p.size = Math.min(Math.max(max, p.size), Math.max(0.7, p.size + p.size * rate * dt));
       // Goodwill fades in a place that keeps going short.
       if (p.sat < 0.5) p.trust = Math.max(10, p.trust - 2 * dt);
       p.docks = (p.kind === 'city' ? 6 : 3) + Math.floor((p.size - 1) * (p.kind === 'city' ? 2.5 : 1.5));
@@ -126,14 +133,14 @@ function postOrders(sim: Sim) {
     let pick: { g: GoodId; short: number } | null = null;
     for (const g of Object.keys(d.uses) as GoodId[]) {
       if (open.some((o) => o.good === g)) continue;
-      const t = sim.target(p, g);
+      const t = sim.keep(p, g);
       const have = (p.stock[g] ?? 0) + sim.due(p.id, g);
       const short = 1 - have / t;
       if (short > 0.55 && (!pick || short * (WEIGHT[g] ?? 1) > pick.short)) pick = { g, short: short * (WEIGHT[g] ?? 1) };
     }
     if (!pick) continue;
     const g = pick.g;
-    const t = sim.target(p, g);
+    const t = sim.keep(p, g);
     const have = (p.stock[g] ?? 0) + sim.due(p.id, g);
     // Trust decides how much a place is willing to ask for at once.
     const cap = (p.kind === 'city' ? 22 : 9) * Math.sqrt(p.size) * (0.6 + 0.8 * (p.trust / 100));
@@ -238,8 +245,10 @@ export function loseCargo(sim: Sim, dst: string, items: Item[], why: string) {
   const n = items.reduce((s, i) => s + i.qty, 0);
   if (!n) return;
   sim.s.stats.lost += n;
-  // Nobody blames you as much for a robbery as for a load left to rot.
-  if (p && !p.dc) p.trust = Math.max(5, p.trust - (why === 'stolen' ? Math.min(1, n / 12) : Math.min(6, 2 + n / 6)));
+  if (!p || p.dc) return;
+  // It counts by how much of what they were waiting for is gone. A robbery is held against you less than a load left to rot.
+  const part = Math.min(1.5, n / ((p.kind === 'city' ? 14 : 7) * Math.sqrt(p.size)));
+  p.trust = Math.max(5, p.trust - (why === 'stolen' ? 2 * part : 2 + 3 * part));
 }
 
 export type { Order };

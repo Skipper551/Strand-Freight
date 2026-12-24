@@ -7,9 +7,11 @@ import { BROUGHT, daysLeft, flowOf, heldBack, verdict } from '../sim/flow';
 import { GOODS, type GoodId } from '../sim/goods';
 import { laneLen } from '../sim/lanes';
 import { defOf } from '../sim/places';
+import { planName, planShare, remedies, underway } from '../sim/growth';
 import { sectionOf } from '../sim/section';
 import type { Lane, Place } from '../sim/types';
 import { Bar, dur, Figs, Key, low, many, Row, Sheet, short, Why } from './bits';
+import { AskCard, Expand, PlanView, Remedies } from './growth';
 import { Good } from './icons';
 import { inReach } from './orders';
 import { SectionView } from './section';
@@ -35,6 +37,8 @@ export function PlacePanel({ p }: { p: Place }) {
     }
   };
   const held = heldBack(p);
+  const ask = sim.s.asks?.find((a) => a.node === p.id);
+  const promisedNow = !!sim.s.places.find((q) => q.plan?.kind === 'ask');
   const stop = p.joined ? limits(sim, p) : [];
   return (
     <Sheet
@@ -55,7 +59,9 @@ export function PlacePanel({ p }: { p: Place }) {
       }
     >
       <p class="blurb">{d.blurb}</p>
-      <Why id={p.id} />
+      <Why id={p.id} not={p.plan?.kind === 'ask' ? 'pr' : undefined} />
+      {p.plan && <PlanView p={p} />}
+      {ask && !promisedNow && <AskCard a={ask} />}
       {p.effects.map((e) => (
         <p key={e.label} class="hint">
           {e.label}, {dur(e.until - sim.min)} to go.
@@ -93,6 +99,7 @@ export function PlacePanel({ p }: { p: Place }) {
         </button>
       ))}
       {held && <p class="hint">{held}.</p>}
+      <Expand p={p} />
       <div class="pairs">
         <p title={p.joined ? 'Deliveries on time raise it' : `It joins the network at ${d.joinAt}`}>
           <span>{p.joined ? 'Trust' : `Trust, joins at ${d.joinAt}`}</span>
@@ -117,7 +124,7 @@ export function PlacePanel({ p }: { p: Place }) {
       ))}
       {p.joined && (
         <p class="hint">
-          {many(here.length, 'robot')} here. {p.docks} loading docks{p.kind === 'city' && `, ${p.bays} charging bays, ${p.benches} repair benches`}.
+          {many(here.length, 'robot')} here. {p.docks} loading docks{p.bays > 0 && `, ${p.bays} charging bays, ${many(p.benches, 'repair bench', 'repair benches')}`}.
         </p>
       )}
       <RainNote x={p.x} y={p.y} />
@@ -137,6 +144,7 @@ export function GoodPanel({ id }: { id: GoodId }) {
   const shelves = sim.s.places.filter((p) => p.dc && (p.stock[id] ?? 0) >= 1);
   const worst = f.users[0];
   const can = !!worst && g.sourcesFor(worst.p.id, id).length > 0;
+  const made = underway(sim, id);
   const reach = inReach();
   const off = f.makers.find((m) => !m.on && reach.has(m.p.id));
   const send = (p: Place) => {
@@ -170,6 +178,14 @@ export function GoodPanel({ id }: { id: GoodId }) {
           <b>{v.head}</b> {v.text}
         </p>
       </div>
+      {made.at.map((p) => (
+        <button key={p.id} class="ln mk" title={`Show ${p.name}`} onClick={() => g.select({ kind: 'place', id: p.id }, true)}>
+          <span>{planName(p.plan!)}</span>
+          <Bar v={planShare(p.plan!)} tone="net" />
+          <b>{Math.round(planShare(p.plan!) * 100)}%</b>
+          <span class="r">{short(p.name)}</span>
+        </button>
+      ))}
       <h3>
         Balance <span>crates a day</span>
       </h3>
@@ -223,6 +239,7 @@ export function GoodPanel({ id }: { id: GoodId }) {
           {m.p.name}: {heldBack(m.p).toLowerCase()}.
         </p>
       ))}
+      {(v.tone !== 'ok' || f.made < f.used * 1.15) && <Remedies list={remedies(sim, id)} />}
       {shelves.length > 0 && <h3>On centre shelves</h3>}
       {shelves.map((p) => (
         <button key={p.id} class="ln" onClick={() => g.select({ kind: 'place', id: p.id }, true)}>

@@ -14,13 +14,13 @@ export const RAIL_GRADE = 5;
 export const RAIL_FEED = 36;
 /** Samples in one stretch of track, the unit that wears and gets repaired. */
 export const SECTION = 12;
-export const TRAIN_KG = 6000;
-export const TRAIN_COST: Stock = { metals: 60, parts: 20, cells: 12, electronics: 8 };
+export const TRAIN_KG = 800;
+export const TRAIN_COST: Stock = { metals: 40, parts: 12, cells: 8, electronics: 5 };
 export const TRAIN_BUILD = 480;
 export const TRAINS_PER_LINE = 3;
 /** Cells a train keeps between itself and the one ahead. */
 const APART = 8;
-const FAST = 6;
+const FAST = 3;
 const CRAWL = 1.2;
 const DT = 1 / TICKS_PER_MIN;
 

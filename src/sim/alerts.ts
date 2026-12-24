@@ -3,9 +3,11 @@ import { GOOD_IDS, GOODS, type GoodId } from './goods';
 import { defOf } from './places';
 import { idleWhy, limits, MODS } from './centre';
 import { spareCrew, staffLabel } from './commands';
+import { slack, stalled, STALLED } from './crew';
 import { cutOff } from './dispatch';
 import { blockedLane, campLane, whereFrom } from './explain';
 import { flowOf, verdict } from './flow';
+import { behind, planName, planShare, promised } from './growth';
 import { eventText, eventTitle } from './events';
 import { railSide } from './rail';
 import type { Sim } from './sim';
@@ -29,7 +31,7 @@ export interface Alert {
 }
 export interface Act {
   label: string;
-  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'staff' | 'resume';
+  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'staff' | 'resume' | 'expand' | 'asks';
   id?: string;
   good?: GoodId;
 }
@@ -37,9 +39,6 @@ const hours = (min: number) => `${Math.max(1, Math.round(min / 60))}h`;
 
 /** A site no robot can get to, with no track beside it either. */
 export const offLane = (sim: Sim, q: Struct) => !sim.graph().verts.get(q.id)?.edges.length && !railSide(sim, q);
-
-/** Notes on a standing order that mean it cannot run at all. */
-export const STALLED = /range|closed|cannot cross|No lane joins|not make it back|attery runs out/;
 
 /** Things worth the player's attention right now, worst first, each with a cause. */
 export function alerts(sim: Sim): Alert[] {
@@ -86,6 +85,16 @@ export function alerts(sim: Sim): Alert[] {
   const poor = s.structs.filter((q) => q.fix && q.cond < 45 && q.cond > 10);
   if (poor.length > 2 && !s.groups.some((q) => q.build)) out.push({ key: 'up', tone: 'warn', text: `${poor.length} sites are wearing out`, fix: 'A group that hauls to building sites would keep them repaired', ref: poor[0].id, refs: poor.map((q) => q.id), act: { label: 'Have a group do it', do: 'crews' } });
 
+  // What was promised, and what could be.
+  const pr = promised(sim);
+  if (pr && !pr.plan!.progress) {
+    const left = pr.plan!.until! - sim.min;
+    const late = behind(sim, pr);
+    const part = Math.round(planShare(pr.plan!) * 100);
+    out.push({ key: 'pr', tone: late ? (left < 1440 ? 'bad' : 'warn') : 'info', text: `${planName(pr.plan!)} for ${pr.name}`, fix: `${part}% of the materials are there${late ? ', less than there should be by now' : ''}`, tag: `${part}%, ${hours(left)} left`, ref: pr.id });
+  } else if (s.asks?.length)
+    out.push({ key: 'asks', tone: 'info', text: 'Two places ask for something', fix: 'You can promise one of them', tag: `${hours(s.asks[0].until - sim.min)} left`, act: { label: 'See what they ask', do: 'asks' } });
+
   // Queues, by place and cause.
   const queues = new Map<string, { n: number; long: number }>();
   for (const r of s.robots) {
@@ -122,7 +131,7 @@ export function alerts(sim: Sim): Alert[] {
     short.add(g);
     const v = verdict(sim, f);
     const n = s.orders.filter((o) => o.good === g).length;
-    out.push({ key: `gd${g}`, tone: g === 'provisions' || g === 'medicine' ? 'bad' : 'warn', text: `${GOODS[g].name} ${GOODS[g].many ? 'are' : 'is'} running out`, fix: `${v.head} ${v.text}`.trim(), ref: g, refs: dry, tag: n ? `${n} order${n > 1 ? 's' : ''}` : '', act: { label: `See ${GOODS[g].name.toLowerCase()}`, do: 'good', good: g } });
+    out.push({ key: `gd${g}`, tone: v.coming ? 'info' : g === 'provisions' || g === 'medicine' ? 'bad' : 'warn', text: `${GOODS[g].name} ${GOODS[g].many ? 'are' : 'is'} running out`, fix: `${v.head} ${v.text}`.trim(), ref: g, refs: dry, tag: v.coming ? 'more coming' : n ? `${n} order${n > 1 ? 's' : ''}` : '', act: v.fix ? { label: `Expand ${v.fix.e.what}`, do: 'expand', id: v.fix.p.id, good: g } : { label: `See ${GOODS[g].name.toLowerCase()}`, do: 'good', good: g } });
   }
   for (const p of s.places) {
     if (!p.joined) continue;
@@ -152,7 +161,7 @@ export function alerts(sim: Sim): Alert[] {
       out.push({ key: `nc${q.id}`, tone: 'warn', text: `${q.name} has no robots`, fix: `So its ${list.length === 1 ? 'standing order does' : `${list.length} standing orders do`} not run. Move some robots to it in the fleet`, act: free ? { label: staffLabel(free), do: 'staff', id: q.id } : { label: 'See the fleet', do: 'fleet' } });
   }
   for (const o of s.standing) {
-    if (o.paused || !STALLED.test(o.note)) continue;
+    if (!stalled(sim, o)) continue;
     out.push({ key: `so${o.id}`, tone: 'warn', text: `${sim.nameOf(o.a)} to ${sim.nameOf(o.b)} is stalled`, fix: o.note, ref: o.b, act: { label: 'See standing orders', do: 'routine', id: o.id } });
   }
   const lost = s.robots.filter((r) => r.state === 'idle' && r.job && STALLED.test(r.wait));
@@ -160,8 +169,9 @@ export function alerts(sim: Sim): Alert[] {
 
   const idle = s.robots.filter((r) => r.at && !r.job && r.state === 'idle').length;
   const queued = s.places.reduce((n, q) => n + q.yard.length, 0);
-  if (s.robots.length > 8 && idle > s.robots.length * 0.5)
-    out.push({ key: 'idle', tone: 'info', text: `${idle} robots have nothing to do`, fix: 'Add standing orders, or raise the fill level on the ones you have', act: { label: 'See standing orders', do: 'routine' } });
+  const lazy = s.groups.map((q) => ({ q, l: slack(sim, q) })).filter((x) => x.l && x.l.free > 3).sort((a, b) => b.l!.free - a.l!.free)[0];
+  if (s.robots.length > 8 && (idle > s.robots.length * 0.4 || (lazy && lazy.l!.free > s.robots.length * 0.2)))
+    out.push({ key: 'idle', tone: 'info', text: `${idle} robots have nothing to do`, fix: lazy ? `${lazy.q.name}: ${lazy.l!.why[0].toLowerCase()}${lazy.l!.why.slice(1)}` : 'Give them a group with standing orders', act: { label: 'See standing orders', do: 'routine' } });
   else if (s.robots.length + queued < sim.fleetCap() && idle === 0 && s.robots.length > 3)
     out.push({ key: 'cap', tone: 'info', text: `Room for ${sim.fleetCap() - s.robots.length - queued} more robot${sim.fleetCap() - s.robots.length - queued === 1 ? '' : 's'}`, fix: `Every robot is busy. A ${ROBOTS.heavy.name} or two more would help`, act: { label: 'Assemble', do: 'fleet' } });
   const order = { bad: 0, warn: 1, info: 2 };

@@ -335,7 +335,7 @@ function Moment() {
   const m = game.moment;
   if (!m || performance.now() - m.at > 6500) return null;
   return (
-    <div class="moment" key={m.at} role="status">
+    <div class={`moment ${m.bad ? 'bad' : ''}`} key={m.at} role="status">
       <b>{m.title}</b>
       <span>{m.text}</span>
     </div>
@@ -405,7 +405,8 @@ const HELP: [string, string][] = [
   ['Lanes', 'Click a start, any waypoints, then where to finish. The route between them suits the robot you picked. Lines packed together are steep ground.'],
   ['Standing orders', 'Once a settlement joins, put robots in a group and give the group standing orders. It hauls whatever the two ends need from each other.'],
   ['Trust', 'Deliver what a place asks for and it comes to trust you. With enough trust it joins the chiral network, and you can collect goods there.'],
-  ['Shortages', 'The figures along the top are days in stock. Click one to see who makes it, who runs out first, and what would help.'],
+  ['Shortages', 'The figures along the top are days in stock. Click one to see who makes it, who runs out first, and what would help. When too little is made, expand a place that makes it.'],
+  ['Promises', 'Places that trust you ask for something large, two at a time. Promise one and haul what it takes in time, and the region has it for good.'],
   ['Power', 'Robots charge at bases, and at generators you build beside lanes. The form warns you when a robot could not reach a charger afterwards. Sent anyway it can end up stranded, until help or a generator gets to it.'],
   ['Building', 'Roads, bridges and track are built from goods your robots haul to each site. Trains need track from base to base with generators beside it.'],
   ['Centres', 'A distribution centre holds goods close to the places that need them. Build one on a lane, then use Connect places on it.'],

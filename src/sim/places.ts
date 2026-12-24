@@ -97,4 +97,4 @@ const byKey = new Map([...PLACE_DEFS, DC_DEF].map((d) => [d.key, d]));
 export const defOf = (key: string) => byKey.get(key)!;
 
 /** A place robots can charge at and call home. */
-export const isBase = (p: Place) => p.joined && (p.kind === 'city' || (p.kind === 'dc' && p.bays > 0));
+export const isBase = (p: Place) => p.joined && (p.kind === 'city' || p.bays > 0);

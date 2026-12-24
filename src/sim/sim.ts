@@ -7,8 +7,9 @@ import { defOf, isBase, PLACE_DEFS } from './places';
 import { Rng } from './rng';
 import { generateTerrain, H, N, W, type Terrain } from './terrain';
 import type { Lane, LogEntry, Place, RailLine, Robot, RobotType, State, Struct, Wild } from './types';
-import { economyTick, initialStock, useMul } from './economy';
+import { bulk, economyTick, initialStock, useMul } from './economy';
 import { eventsTick } from './events';
+import { askTick, HALL_ROOM, makesOf, planLack, thriftOf } from './growth';
 import { upkeepHour } from './upkeep';
 import { GRID, GH, GW, muleField, newWild, rainGrid, wildTick } from './wild';
 import { minuteRobots, stepRobot } from './robots';
@@ -258,9 +259,12 @@ export class Sim {
 
   /** Crates a place aims to keep of something it uses. */
   target(p: Place, g: GoodId) {
-    if (p.dc) return Math.max(1, shareOf(this, p, g) + worksNeed(p, g));
+    return p.dc ? Math.max(1, shareOf(this, p, g) + worksNeed(p, g)) : this.keep(p, g) + planLack(p, g);
+  }
+  /** The part of that which is for daily use, and not for something being built. */
+  keep(p: Place, g: GoodId) {
     const def = defOf(p.key);
-    return Math.max(4, (def.uses[g] ?? 0) * p.size * useMul(p, g) * (this.hubs.has(p.id) ? 3 : 2));
+    return Math.max(4, (def.uses[g] ?? 0) * bulk(p) * useMul(p, g) * (this.hubs.has(p.id) ? 3 : 2));
   }
   /** Crates still wanted at a node, counting what is on the way. */
   want(node: string, g: GoodId, from = ''): number {
@@ -268,7 +272,7 @@ export class Sim {
     if (p) {
       if (p.dc) return centreWant(this, p, g, from);
       const def = defOf(p.key);
-      if (!def.uses[g]) return 0;
+      if (!def.uses[g] && !planLack(p, g)) return 0;
       return Math.max(0, this.target(p, g) - (p.stock[g] ?? 0) - this.due(node, g));
     }
     const s = this.struct(node);
@@ -280,7 +284,7 @@ export class Sim {
     const p = this.place(node);
     if (!p || !p.joined) return 0;
     const def = defOf(p.key);
-    const keep = (def.uses[g] ?? 0) * p.size * 0.5;
+    const keep = (def.uses[g] ?? 0) * bulk(p) * thriftOf(p, g) * (p.appetite ?? 1) * 0.5 + planLack(p, g);
     return Math.max(0, Math.floor((p.stock[g] ?? 0) - keep - this.held(node, g)));
   }
 
@@ -295,11 +299,11 @@ export class Sim {
     if (!spare || !a || !b) return spare;
     if (b.dc && worksNeed(b, g) > 0) return spare;
     // A centre stands in for the places behind it.
-    const use = (p: Place) => (p.dc ? through(this, p, g, p === a ? to : from) : (defOf(p.key).uses[g] ?? 0) * p.size * useMul(p, g));
-    const net = (defOf(a.key).makes[g] ?? 0) * a.size - use(a);
+    const use = (p: Place) => (p.dc ? through(this, p, g, p === a ? to : from) : (defOf(p.key).uses[g] ?? 0) * bulk(p) * useMul(p, g));
+    const net = makesOf(a, g) * bulk(a) - use(a);
     const ua = use(a);
     const ub = use(b);
-    if (a.dc && !b.dc && (defOf(b.key).makes[g] ?? 0) * b.size > ub) return 0;
+    if (a.dc && !b.dc && makesOf(b, g) * bulk(b) > ub && !planLack(b, g)) return 0;
     if (a.dc && !b.dc && !otherWay(this, b, g, a.id)) {
       // Goods on a shelf are there to be used. When they cannot cover everyone who is short, each gets a fair part.
       const short = pull(this, a, g, '');
@@ -308,7 +312,7 @@ export class Sim {
     // Nobody behind the centre uses it, or the giver got it from that centre, so it only takes what is too much there.
     if (b.dc && ua && net <= 0 && (!ub || (!a.dc && !otherWay(this, a, g, b.id)))) return Math.max(0, Math.min(spare, Math.floor((a.stock[g] ?? 0) - this.held(from, g) - this.target(a, g))));
     if (net > 0 || !ua || !ub || !b.joined) return spare;
-    const even = ((a.stock[g] ?? 0) - this.held(from, g)) * ub - ((b.stock[g] ?? 0) + this.due(to, g)) * ua;
+    const even = ((a.stock[g] ?? 0) - this.held(from, g)) * ub - ((b.stock[g] ?? 0) + this.due(to, g) - planLack(b, g)) * ua;
     return Math.max(0, Math.min(spare, Math.floor(even / (ua + ub))));
   }
 
@@ -316,7 +320,7 @@ export class Sim {
     const j = this.s.places.filter((p) => p.joined);
     const cities = j.filter((p) => p.kind === 'city').length - 1;
     const towns = j.filter((p) => p.kind === 'settlement').length;
-    return Math.min(140, 4 + towns * 3 + cities * 12 + Math.floor(Math.sqrt(this.s.stats.delivered / 14)));
+    return Math.min(140, 4 + towns * 3 + cities * 12 + HALL_ROOM * j.reduce((n, p) => n + (p.gifts?.hall ?? 0), 0) + Math.floor(Math.sqrt(this.s.stats.delivered / 14)));
   }
   cities() {
     return this.s.places.filter((p) => p.kind === 'city' && p.joined);
@@ -373,6 +377,7 @@ export class Sim {
       if (m % 10 === 0) {
         wildTick(this, 10);
         eventsTick(this);
+        askTick(this);
         buildTick(this, 10);
         economyTick(this, 10);
         this.steady.clear();

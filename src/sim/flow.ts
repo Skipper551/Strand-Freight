@@ -2,6 +2,7 @@ import { inputFactor, output, usage } from './economy';
 import { GOOD_IDS, GOODS, type GoodId } from './goods';
 import { defOf } from './places';
 import type { Sim } from './sim';
+import { type Expansion, remedies, underway } from './growth';
 import type { Place } from './types';
 
 /** Share of every need that has to be brought in. Places cover the rest themselves. */
@@ -51,6 +52,10 @@ export interface Verdict {
   tone: 'bad' | 'warn' | 'ok';
   head: string;
   text: string;
+  /** the expansion that would do most about it */
+  fix?: { p: Place; e: Expansion; gain: number };
+  /** what is being built will cover it */
+  coming?: boolean;
 }
 const list = (a: string[]) => (a.length < 2 ? (a[0] ?? '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const low = (g: GoodId) => GOODS[g].name.toLowerCase();
@@ -72,11 +77,18 @@ export function verdict(sim: Sim, f: Flow): Verdict {
   if (!on.length) return { tone: f.days < 1 ? 'bad' : 'warn', head: 'Nobody connected makes it.', text: more.trim() };
   if (f.made < f.used * 0.97) {
     const slow = on.find((m) => heldBack(m.p));
-    const why = slow ? ` ${slow.p.name} would make more: ${heldBack(slow.p).toLowerCase()}.` : ` ${on.length === 1 ? `${on[0].p.name} grows and makes` : 'The places that make it grow and make'} more when all they need reaches them.`;
+    const now = underway(sim, f.good);
+    const grow = remedies(sim, f.good).find((r) => !r.why);
+    const lack = f.used - f.made;
+    const why = now.at.length
+      ? ` ${list(now.at.map((p) => p.name))} ${now.at.length > 1 ? 'are' : 'is'} expanding, for ${Math.round(now.gain)} more a day${now.gain < lack ? ', which is not enough yet' : ''}.`
+      : slow ? ` ${slow.p.name} would make more: ${heldBack(slow.p).toLowerCase()}.` : grow ? ` ${grow.p.name} could expand ${grow.e.what} for ${Math.round(grow.gain)} more a day.` : ` ${on.length === 1 ? `${on[0].p.name} grows and makes` : 'The places that make it grow and make'} more when all they need reaches them.`;
     return {
       tone: f.days < 1.2 ? 'bad' : 'warn',
       head: f.days < 1.2 ? 'Too little is made.' : 'Stocks are shrinking.',
       text: `The network makes ${Math.round(f.made)} a day and needs ${Math.round(f.used)}, so more robots will not fix it.${why}${more}`,
+      fix: now.gain < lack ? grow : undefined,
+      coming: now.gain >= lack,
     };
   }
   if (dry.length) {

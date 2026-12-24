@@ -1,10 +1,12 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
 import { GOODS, type GoodId } from '../sim/goods';
+import { promised } from '../sim/growth';
 import { PLACE_DEFS } from '../sim/places';
 import type { Order, Place } from '../sim/types';
 import { clock, dur, short } from './bits';
 import { Good } from './icons';
+import { Asks } from './growth';
 import { Repairs, Sites } from './works';
 
 /** Places already joined by lanes, and the closest few that are not. The rest can wait. */
@@ -42,6 +44,8 @@ export function Orders() {
   const away = list.filter((o) => !reach.has(o.node));
   return (
     <>
+      {!only && <Asks />}
+      {!only && (g.sim.s.asks?.length || promised(g.sim)) && <h3>What people need now</h3>}
       {only && (
         <button class="fold" onClick={() => ((g.ordersOf = null), g.poke())}>
           Only {GOODS[only].name.toLowerCase()}. Show all orders

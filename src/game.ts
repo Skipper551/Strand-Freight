@@ -18,6 +18,7 @@ import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
 import type { Item, Lane, Order, Robot, RobotType, Mods } from './sim/types';
 import { flows } from './sim/flow';
+import { accept, ASKS, type AskKind, dropPlan, expand, planName, promised } from './sim/growth';
 import { sfx } from './ui/audio';
 
 export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp' | 'bt' | 'good'; id: string } | null;
@@ -110,6 +111,8 @@ class Game {
   /** ends of a standing order being set up */
   soDraft: { a: string; b: string; good: GoodId | ''; group: string; both: boolean } | null = null;
   picked = new Set<string>();
+  /** good whose expansion a place's panel should open on */
+  expandFor: GoodId | null = null;
   toast: { text: string; tone: 'info' | 'bad' | 'good'; at: number } | null = null;
   help = false;
   menu = false;
@@ -286,10 +289,10 @@ class Game {
     this.poke();
   }
 
-  /** Good news shown large for a few seconds. */
-  moment: { title: string; text: string; at: number } | null = null;
-  tell(title: string, text: string) {
-    this.moment = { title, text, at: performance.now() };
+  /** News shown large for a few seconds. */
+  moment: { title: string; text: string; at: number; bad?: boolean } | null = null;
+  tell(title: string, text: string, bad = false) {
+    this.moment = { title, text, at: performance.now(), bad };
     this.poke();
   }
   /** The last place has joined: step back to see the whole network, and show what it took. */
@@ -459,6 +462,15 @@ class Game {
         return this.poke();
       case 'staff':
         return this.staff(a.id!);
+      case 'expand':
+        this.select({ kind: 'place', id: a.id! }, true);
+        this.expandFor = a.good!;
+        return this.poke();
+      case 'asks':
+        this.tab = 'orders';
+        this.ordersOf = null;
+        this.sel = null;
+        return this.poke();
       case 'crews':
       case 'routine':
         this.tab = 'routine';
@@ -471,6 +483,29 @@ class Game {
         return this.useTool('generator');
       default:
     }
+  }
+  /** Starts an expansion, and shows the place so its materials can be sent. */
+  expand(id: string, key: string) {
+    const e = expand(this.sim, id, key);
+    if (e) return this.say(e, 'bad');
+    const p = this.sim.place(id)!;
+    this.select({ kind: 'place', id }, true);
+    sfx('lane');
+    this.say(`${planName(p.plan!)} for ${p.name}. Standing orders bring what they can, and you can send the rest`, 'good');
+  }
+  promise(id: string) {
+    const e = accept(this.sim, id);
+    if (e) return this.say(e, 'bad');
+    const p = promised(this.sim)!;
+    sfx('lane');
+    this.say(`Promised. ${ASKS[p.plan!.what as AskKind].name} for ${p.name}, and the clock is running`, 'good');
+  }
+  callOff(id: string) {
+    const p = this.sim.place(id)!;
+    const text = p.plan!.kind === 'ask' ? '' : `Called off. The materials went into the stores of ${p.name}`;
+    dropPlan(this.sim, id);
+    if (text) this.say(text);
+    this.poke();
   }
   /** Sends the robots nobody is using to work in a group. */
   staff(id: string) {
@@ -542,6 +577,7 @@ class Game {
   select(s: Sel, focus = false) {
     if (s && this.building) this.building = false;
     this.follow = '';
+    this.expandFor = null;
     this.sel = s;
     this.draft = null;
     this.plan = null;

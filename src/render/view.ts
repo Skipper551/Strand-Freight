@@ -2,6 +2,7 @@ import { game } from '../game';
 import { capacity, centreSpot, total } from '../sim/centre';
 import { GEN_RADIUS, SHELTER_RADIUS } from '../sim/graph';
 import { flowOf } from '../sim/flow';
+import { ASKS, type AskKind, behind, planName, planShare } from '../sim/growth';
 import { amount, GOODS, kgOf, type GoodId } from '../sim/goods';
 import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
@@ -926,6 +927,11 @@ export class View {
       const n = d.good ? g.sim.spare(p.id, d.good) : 0;
       return [n >= 1 ? `${Math.floor(n)} spare` : '', false];
     }
+    if (!d && g.sel?.kind !== 'good' && g.cam.z > 2.2) {
+      const a = g.sim.s.asks?.find((q) => q.node === p.id);
+      if (p.plan) return [`${planName(p.plan).toLowerCase()} ${Math.floor((p.plan.progress || planShare(p.plan)) * 100)}%`, behind(g.sim, p)];
+      if (a) return [`asks: ${ASKS[a.what as AskKind].name.toLowerCase()}`, false];
+    }
     if (g.sel?.kind === 'good') {
       const f = this.flow;
       const u = f?.users.find((q) => q.p.id === p.id);
@@ -948,8 +954,9 @@ export class View {
       if (game.sel?.kind === 'good' || game.tool === 'connect' || z < 1.7) continue;
       const all = game.sim.s.orders.filter((o) => o.node === q.p.id && (z > 5 || o.late || o.urgent)).slice(0, 4);
       const w = 24;
-      all.forEach((order, i) => this.tags.push({ x: q.px - (all.length * w) / 2 + i * w + 1, y: q.py - q.R - 31, w: 22, h: 22, order }));
-      if (all.length) taken.push([q.px - (all.length * w) / 2, q.py - q.R - 31, q.px + (all.length * w) / 2, q.py - q.R - 8]);
+      const up = q.p.plan ? 42 : 31;
+      all.forEach((order, i) => this.tags.push({ x: q.px - (all.length * w) / 2 + i * w + 1, y: q.py - q.R - up, w: 22, h: 22, order }));
+      if (all.length) taken.push([q.px - (all.length * w) / 2, q.py - q.R - up, q.px + (all.length * w) / 2, q.py - q.R - up + 23]);
     }
     const hit = (b: Box) => taken.reduce((n, t) => n + Math.max(0, Math.min(b[2], t[2]) - Math.max(b[0], t[0])) * Math.max(0, Math.min(b[3], t[3]) - Math.max(b[1], t[1])), 0);
     const next = new Map<string, { x: number; y: number; align: CanvasTextAlign; note: string; bad: boolean; side: number; hide: boolean }>();
@@ -960,7 +967,7 @@ export class View {
       const [note, bad] = this.noteFor(p);
       const w = Math.max(this.wide(p.name, size), note ? note.length * 8 : 0);
       const h = size + (note ? 17 : 0);
-      const near = R + (p.dc ? 4 : 9);
+      const near = R + (p.dc ? 4 : p.plan ? 18 : 9);
       const sides: { x: number; y: number; align: CanvasTextAlign; box: Box }[] = [
         { x: px, y: py + near + size * 0.8, align: 'center', box: [px - w / 2, py + near, px + w / 2, py + near + h] },
         { x: px + near, y: py + size * 0.32, align: 'left', box: [px + near, py - size / 2, px + near + w, py - size / 2 + h] },
@@ -1150,6 +1157,19 @@ export class View {
       else x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, p.trust / defOf(p.key).joinAt));
       x.lineWidth = 1.6;
       x.strokeStyle = !p.joined ? C.cool : p.sat > 0.72 ? C.hair + '.45)' : C.badDim + '.95)';
+      x.stroke();
+    }
+    if (p.plan) {
+      // Materials that have arrived for what is being built, then the crew's work.
+      const work = p.plan.progress > 0;
+      x.beginPath();
+      x.arc(px, py, R + 14, 0, 7);
+      x.strokeStyle = C.netDim + '.22)';
+      x.lineWidth = 4;
+      x.stroke();
+      x.beginPath();
+      x.arc(px, py, R + 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (work ? p.plan.progress : planShare(p.plan)));
+      x.strokeStyle = behind(g.sim, p) ? C.bad : C.net;
       x.stroke();
     }
     // A queue is the first sign that something here cannot keep up.

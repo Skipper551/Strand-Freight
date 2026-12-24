@@ -1,6 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { game } from '../game';
 import { addGroup, assemble, recall, setGroup, standingOpen } from '../sim/commands';
+import { reaches } from '../sim/crew';
 import { kgOf } from '../sim/goods';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
 import { isFree } from '../sim/robots';
@@ -346,6 +347,7 @@ function Yard({ p, full }: { p: Place; full: boolean }) {
       {ROBOT_TYPES.map((t) => {
         const sp = ROBOTS[t];
         const ok = canAfford(p, sp.cost) && !full;
+        const go = reaches(s, t, p.id);
         return (
           <button
             key={t}
@@ -368,6 +370,7 @@ function Yard({ p, full }: { p: Place; full: boolean }) {
             </span>
             <Costs need={sp.cost} have={p.stock} />
             <p>{sp.blurb}</p>
+            <p class={go.n * 2 < go.of ? 'bad' : ''}>{!go.of ? '' : go.n === go.of ? 'Your lanes suit it everywhere.' : go.n ? `From here, your lanes take it to ${go.n} of ${go.of} places.` : `No lane out of ${short(p.name)} suits it.`}</p>
           </button>
         );
       })}
