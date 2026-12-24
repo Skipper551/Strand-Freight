@@ -41,6 +41,24 @@ export interface Place {
   auto: { type: RobotType; group: string | null } | null;
   received: number;
   sizeHist: number[];
+  /** running averages over about half a day: share of slots in use, and robots waiting */
+  flow?: Record<'docks' | 'bays' | 'benches', { busy: number; queue: number }>;
+  /** distribution centres only */
+  dc?: Centre;
+}
+/** Module counts of a distribution centre. Storage comes in blocks. */
+export interface Mods {
+  docks: number;
+  bays: number;
+  benches: number;
+  store: number;
+}
+export interface Centre {
+  store: number;
+  /** goods it keeps, or null to follow what the places it serves use */
+  hold: GoodId[] | null;
+  /** modules on order */
+  works: { mods: Partial<Mods>; need: Stock; got: Stock; progress: number } | null;
 }
 
 export type StructKind = 'generator' | 'shelter' | 'bridge' | 'road' | 'rail' | 'dc';
@@ -68,6 +86,8 @@ export interface Struct {
   fix?: boolean;
   /** what it took to build, kept while `need` holds a repair */
   full?: Stock;
+  /** modules a distribution centre will open with */
+  mods?: Mods;
   /** track depot: its line, and which end */
   rail?: string;
   side?: 0 | 1;

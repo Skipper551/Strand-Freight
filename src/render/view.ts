@@ -1,10 +1,11 @@
 import { game } from '../game';
+import { capacity, centreSpot, total } from '../sim/centre';
 import { GEN_RADIUS, SHELTER_RADIUS } from '../sim/graph';
 import { GOODS, kgOf } from '../sim/goods';
 import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
 import { H, N, W } from '../sim/terrain';
-import { campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
+import { btAt, campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
 import type { Lane, Place, RailLine, Robot, Struct } from '../sim/types';
 import { TerrainGL } from './terrainGL';
 
@@ -193,7 +194,10 @@ export class View {
         x.stroke();
         x.setLineDash([]);
       }
-      if (z > 1.9) this.label(placing ? 'BTs, no crews' : 'BTs', this.sx(b.x), this.sy(b.y) + 4, 'rgba(226,214,190,.85)', 12);
+      const m = this.toMap(this.mouse.x, this.mouse.y);
+      // The tool under the cursor says so itself.
+      if (placing && Math.hypot(m.x - b.x, m.y - b.y) < b.r) continue;
+      if (z > 1.9) this.label(placing ? 'BTs, no crews' : 'BTs', this.sx(b.x), this.sy(b.y) + 4, 'rgba(240,228,204,.95)', 14);
     }
     for (const c of game.sim.s.wild.camps) {
       const r = campReach(c) * z;
@@ -562,7 +566,7 @@ export class View {
       x.beginPath();
       const n = city ? 6 : 4;
       for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + (city ? 0 : 0);
+        const a = (i / n) * Math.PI * 2 + (p.dc ? Math.PI / 4 : 0);
         x[i ? 'lineTo' : 'moveTo'](px + Math.cos(a) * r, py + Math.sin(a) * r);
       }
       x.closePath();
@@ -581,16 +585,32 @@ export class View {
     if (!p.joined) x.setLineDash([4, 3]);
     x.stroke();
     x.setLineDash([]);
-    shape(R * 0.42);
-    x.fillStyle = p.joined ? col : 'transparent';
-    x.fill();
-    x.stroke();
+    if (p.dc) {
+      // Three shelves, lit as they fill.
+      const f = (total(p.stock) / capacity(p)) * 3;
+      for (let i = 0; i < 3; i++) {
+        x.fillStyle = C.netDim + '.22)';
+        x.fillRect(px - R * 0.44, py + R * (0.26 - i * 0.32), R * 0.88, R * 0.17);
+        x.fillStyle = C.net;
+        x.fillRect(px - R * 0.44, py + R * (0.26 - i * 0.32), R * 0.88 * Math.min(1, Math.max(0, f - i)), R * 0.17);
+      }
+    } else {
+      shape(R * 0.42);
+      x.fillStyle = p.joined ? col : 'transparent';
+      x.fill();
+      x.stroke();
+    }
     // Supply ring: how much of what it needs it is getting.
-    x.lineWidth = 1.6;
-    x.beginPath();
-    x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
-    x.strokeStyle = p.sat > 0.8 ? 'rgba(164,211,182,.8)' : p.sat > 0.55 ? 'rgba(233,200,116,.85)' : 'rgba(238,116,97,.9)';
-    x.stroke();
+    if (!p.dc) {
+      x.lineWidth = 1.6;
+      x.beginPath();
+      x.arc(px, py, R + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.sat);
+      x.strokeStyle = p.sat > 0.8 ? 'rgba(164,211,182,.8)' : p.sat > 0.55 ? 'rgba(233,200,116,.85)' : 'rgba(238,116,97,.9)';
+      x.stroke();
+    }
+    // A queue is the first sign that something here cannot keep up.
+    const line = game.sim.s.robots.filter((r) => r.at === p.id && r.wait.startsWith('Waiting for')).length;
+    if (line > 1 && game.cam.z > 1.7) this.label(`${line} waiting`, px + R + 34, py + 4, C.warn, 12);
     if (game.cam.z > 1.7 || city || sel || hov) this.label(p.name, px, py + R + 20, p.joined ? C.text : '#c3d6dd', city ? 15 : 13, city ? 500 : 400);
     // Goods it is asking for.
     const orders = game.sim.s.orders.filter((o) => o.node === p.id);
@@ -662,7 +682,8 @@ export class View {
         x.strokeStyle = s.state === 'done' ? C.net : '#b9ccd4';
         x.lineWidth = 1.5;
         x.stroke();
-      } else if (s.kind === 'rail') for (const k of [-0.3, 0.3]) x.fillRect(px + r * k - 0.7, py - r * 0.5, 1.4, r);
+      } else if (s.kind === 'dc') for (const k of [-0.42, -0.08, 0.26]) x.fillRect(px - r * 0.45, py + r * k, r * 0.9, r * 0.18);
+      else if (s.kind === 'rail') for (const k of [-0.3, 0.3]) x.fillRect(px + r * k - 0.7, py - r * 0.5, 1.4, r);
       else x.fillRect(px - 1.2, py - r * 0.5, 2.4, r);
     }
     if (s.kind === 'generator') {
@@ -895,8 +916,8 @@ export class View {
 
   mouse = { x: -99, y: -99 };
   toolGhost() {
-    if (game.tool !== 'generator' && game.tool !== 'shelter') return;
-    const reach = game.tool === 'shelter' ? SHELTER_RADIUS : GEN_RADIUS;
+    if (game.tool !== 'generator' && game.tool !== 'shelter' && game.tool !== 'dc') return;
+    const reach = game.tool === 'dc' ? 6 : game.tool === 'shelter' ? SHELTER_RADIUS : GEN_RADIUS;
     const x = this.x;
     const m = this.toMap(this.mouse.x, this.mouse.y);
     const at = game.siteSpot(m.x, m.y);
@@ -912,7 +933,9 @@ export class View {
     x.beginPath();
     x.arc(px, py, 5, 0, 7);
     x.stroke();
-    this.label(at.lane ? 'On a lane' : 'No lane here yet', px, py - 14, at.lane ? C.good : C.warn, 13);
+    const bt = btAt(game.sim, at.x, at.y);
+    const no = game.tool === 'dc' ? centreSpot(game.sim, at.x, at.y) : '';
+    this.label(no || (bt ? 'BTs here, so crews must wait' : at.lane ? 'On a lane' : 'No lane here yet'), px, py - 14, no ? C.bad : bt || !at.lane ? C.warn : C.good, 13);
   }
 }
 

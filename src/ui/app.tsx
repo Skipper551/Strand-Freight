@@ -3,7 +3,8 @@ import { game, SPEEDS, type Tab } from '../game';
 import { closeLane, knows, recall, removeLane, removeStruct, rescue, setGroup, setKit, standingOpen } from '../sim/commands';
 import { inputFactor, output, storeCap, trustGain, usage } from '../sim/economy';
 import { GOODS, kgOf, type GoodId } from '../sim/goods';
-import { PLACE_DEFS } from '../sim/places';
+import { limits } from '../sim/centre';
+import { defOf, PLACE_DEFS } from '../sim/places';
 import { laneAccess, pct } from '../sim/explain';
 import { laneLen } from '../sim/lanes';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
@@ -13,7 +14,8 @@ import { Bar, Chip, clock, dur, many, num, Row, useGame } from './bits';
 import { coach } from './coach';
 import { Fleet, Routine } from './routine';
 import { robotStatus } from './status';
-import { CampPanel, Forecast, RainNote } from './wild';
+import { BtPanel, CampPanel, Forecast, RainNote } from './wild';
+import { CentrePanel, CentreTool } from './centre';
 import { Build, PaveAll, RailPanel, Sites, StructPanel, ToolPanel, TrainPanel } from './works';
 import { alerts } from '../sim/alerts';
 
@@ -86,7 +88,7 @@ function Title() {
 function Top() {
   const g = game;
   const s = g.sim.s;
-  const joined = s.places.filter((p) => p.joined);
+  const joined = s.places.filter((p) => p.joined && !p.dc);
   const trust = joined.reduce((a, p) => a + p.trust, 0) / joined.length;
   return (
     <header class="top">
@@ -109,7 +111,7 @@ function Top() {
           Fleet <b>{s.robots.length}</b>/{g.sim.fleetCap()}
         </span>
         <span title="Places on the chiral network">
-          Network <b>{joined.length}</b>/{s.places.length}
+          Network <b>{joined.length}</b>/{s.places.filter((p) => !p.dc).length}
         </span>
         <span title="Average trust among connected places">
           Average trust <b>{Math.round(trust)}</b>
@@ -140,7 +142,7 @@ function Left() {
           </button>
         ))}
       </nav>
-      <div class="scroll">
+      <div class="scroll" key={g.tab}>
         {g.tab === 'orders' && <Orders />}
         {g.tab === 'fleet' && <Fleet />}
         {g.tab === 'routine' && <Routine />}
@@ -263,7 +265,7 @@ function Right() {
   if (g.draft) return <DraftPanel />;
   if (g.tool === 'draw' || g.tool === 'edit')
     return (
-      <aside class="right">
+      <aside class="right see">
         <button class="x" onClick={() => g.cancelTool()}>
           Cancel
         </button>
@@ -277,14 +279,16 @@ function Right() {
           ))}
         </div>
         {g.strokeInfo && <LineInfo />}
+        {g.leaves > 0.15 && <p class="note warn">The old stretch has {g.leaves.toFixed(1)} km of road. The new one will not use it.</p>}
       </aside>
     );
+  if (g.tool === 'dc') return <CentreTool />;
   if (g.tool === 'road' || g.tool === 'rail') return <ToolPanel />;
   const s = g.sel;
   if (!s) return null;
   const sim = g.sim;
-  const p = s.kind === 'place' && sim.place(s.id);
-  if (p) return <PlacePanel p={p} />;
+  const p = (s.kind === 'place' || s.kind === 'struct') && sim.place(s.id);
+  if (p) return p.dc ? <CentrePanel key={p.id} p={p} close={<Close />} /> : <PlacePanel p={p} />;
   const r = s.kind === 'robot' && sim.robot(s.id);
   if (r) return <RobotPanel r={r} />;
   const st = s.kind === 'struct' && sim.struct(s.id);
@@ -305,6 +309,7 @@ function Right() {
   if (t) return <TrainPanel t={t} close={<Close />} />;
   const camp = s.kind === 'camp' && sim.s.wild.camps.find((c) => c.id === s.id);
   if (camp) return <CampPanel c={camp} close={<Close />} />;
+  if (s.kind === 'bt' && sim.s.wild.bts.some((b) => b.id === s.id)) return <BtPanel id={s.id} close={<Close />} />;
   const l = s.kind === 'lane' && sim.lane(s.id);
   if (l && !l.retired) return <LanePanel l={l} />;
   return null;
@@ -392,7 +397,7 @@ function DraftPanel() {
     g.poke();
   };
   return (
-    <aside class="right">
+    <aside class={g.tool === 'draw' ? 'right see' : 'right'}>
       <button
         class="x"
         onClick={() => {
@@ -496,7 +501,7 @@ function DraftPanel() {
           {gain >= 0.5 && pl.ok && (
             <p class="note">
               Worth about {Math.round(gain)} trust
-              {!to!.joined && `, taking it to ${Math.min(100, Math.floor(to!.trust + gain))} of the ${PLACE_DEFS.find((q) => q.key === to!.key)!.joinAt} it needs to join`}.
+              {!to!.joined && `, taking it to ${Math.min(100, Math.floor(to!.trust + gain))} of the ${defOf(to!.key).joinAt} it needs to join`}.
             </p>
           )}
           {pl.ok && pl.stops > 0 && <p class="note">{pl.stops === 1 ? 'One charging stop' : `${pl.stops} charging stops`} on the way.</p>}
@@ -526,7 +531,7 @@ function DraftPanel() {
 function PlacePanel({ p }: { p: Place }) {
   const g = game;
   const sim = g.sim;
-  const d = PLACE_DEFS.find((q) => q.key === p.key)!;
+  const d = defOf(p.key);
   const here = sim.s.robots.filter((r) => r.at === p.id);
   const waitDock = here.filter((r) => r.wait.startsWith('Waiting for a loading')).length;
   const waitBay = here.filter((r) => r.wait.startsWith('Waiting for a charging')).length;
@@ -598,6 +603,12 @@ function PlacePanel({ p }: { p: Place }) {
           . {many(here.length, 'robot')} here.
         </p>
       )}
+      {p.joined &&
+        limits(sim, p).map((l) => (
+          <p key={l.mod} class="limit">
+            {l.text}. <span>{l.fix}.</span>
+          </p>
+        ))}
       <RainNote x={p.x} y={p.y} />
     </aside>
   );
@@ -638,6 +649,11 @@ function RobotPanel({ r }: { r: Robot }) {
       <Row k="Condition">
         {Math.round(r.cond)}% <Bar v={r.cond / 100} />
       </Row>
+      {r.cond < 70 && (
+        <p class={`note ${r.cond < 45 ? 'warn' : ''}`}>
+          Worn robots fall more often{r.cond < 40 ? ' and walk slower' : ''}. {r.group ? `It goes to a repair bench by itself ${r.cond < 45 ? 'when it is free' : 'the next time it waits at a base'}.` : 'Return it to a base and the bench there repairs it.'}
+        </p>
+      )}
       <Row k="Cargo">
         {r.cargo.length ? r.cargo.map((c) => <Chip key={c.good} g={c.good} q={c.qty} />) : <span class="dim">empty</span>}
       </Row>
@@ -686,6 +702,10 @@ function LanePanel({ l }: { l: Lane }) {
   const g = game;
   const acc = laneAccess(g.sim, l);
   const on = g.sim.s.robots.filter((r) => r.legs[0]?.lane === l.id && !r.at).length;
+  const cells = new Set(g.sim.geo(l).cell);
+  const road = g.sim.s.structs.filter((q) => q.kind === 'road' && q.state === 'done' && q.cells!.filter((c) => cells.has(c)).length > 3).map((q) => q.cond);
+  let mule = 0;
+  for (const c of g.sim.geo(l).cell) mule += g.sim.muleAt(c) * l.step;
   return (
     <aside class="right">
       <Close />
@@ -701,6 +721,17 @@ function LanePanel({ l }: { l: Lane }) {
           </span>
         ))}
       </div>
+      {mule > 0.003 && (
+        <p class="note bad">
+          Passes a MULE camp: about {pct(1 - Math.exp(-mule))} chance of a robbery each trip. Lanes stay where they are when a camp moves in, so lead this stretch around it or lay a second lane.
+        </p>
+      )}
+      {road.length > 0 && (
+        <Row k="Road condition, worst part">
+          {Math.round(Math.min(...road))}% <Bar v={Math.min(...road) / 100} />
+        </Row>
+      )}
+      {road.length > 0 && <p class="note">Timefall wears roads down. Below 70% a part asks for repair materials, and slows robots until it gets them. Below 10% it is no use at all.</p>}
       <PaveAll l={l} />
       <button class="ghost" onClick={() => g.beginEdit(l.id)}>
         Change part of it

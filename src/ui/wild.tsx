@@ -51,7 +51,7 @@ export function CampPanel({ c, close }: { c: Camp; close: preact.ComponentChildr
       <p class="sub">Near {nearestPlace(s, c.x, c.y).name}. They take cargo from robots and trains that pass, and leave empty ones alone.</p>
       <Row k="Strength">{word}</Row>
       <Row k="Reach">{(campReach(c) / 10).toFixed(1)} km</Row>
-      <Row k="Stolen today">{many(c.loot, 'crate')}</Row>
+      <Row k="Stolen since 06:00">{many(c.loot, 'crate')}</Row>
       <Row k="Stolen here so far">{num(c.taken)}</Row>
       {c.next ? (
         <p class="note warn">
@@ -60,7 +60,23 @@ export function CampPanel({ c, close }: { c: Camp; close: preact.ComponentChildr
       ) : (
         <p class="note">A camp grows on what it steals and shrinks when nothing comes by. Later it moves to wherever the traffic is.</p>
       )}
-      <p class="note">New lanes find their own way around camps. A group set to the safest routes goes further out of its way to avoid them.</p>
+      <p class="note">Lanes you already have stay where they are. Open one and change the part that passes the camp, or lay a second lane, which finds its own way around. Groups set to the safest routes then take the clear one.</p>
+    </aside>
+  );
+}
+
+export function BtPanel({ id, close }: { id: string; close: preact.ComponentChildren }) {
+  const s = game.sim;
+  const b = s.s.wild.bts.find((q) => q.id === id)!;
+  const held = s.s.structs.filter((q) => q.state !== 'done' && Math.hypot(q.x - b.x, q.y - b.y) < b.r);
+  return (
+    <aside class="right">
+      {close}
+      <h3>Beached Things (BTs)</h3>
+      <p class="sub">Near {nearestPlace(s, b.x, b.y).name}. They drift with the weather and do not hunt robots.</p>
+      <Row k="Reach">{(b.r / 10).toFixed(1)} km</Row>
+      <p class="note">Robots walk through unharmed. Crews are people, so nothing gets built or repaired in here until they have moved on.</p>
+      {held.length > 0 && <p class="note warn">Holding up {held.map((q) => q.name).join(', ')}.</p>}
     </aside>
   );
 }
@@ -72,6 +88,7 @@ export function RainNote({ x, y }: { x: number; y: number }) {
   return (
     <>
       <p class="note">{!n ? 'No timefall due here within 20 hours.' : n.in < 1 ? `Under timefall for another ${dur(n.for)}.` : `Timefall in ${dur(n.in)}, for about ${dur(n.for)}.`}</p>
+      {n && n.in < 720 && <p class="note">Rain ages goods that are out in it. Rain covers, in a group's settings, and shelters keep it off.</p>}
       {bt && <p class="note warn">BTs are around here. Crews keep out until they drift on. Robots are not bothered.</p>}
     </>
   );

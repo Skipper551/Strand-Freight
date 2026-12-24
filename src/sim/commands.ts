@@ -3,6 +3,7 @@ import { haul } from './dispatch';
 import { resample } from './lanes';
 import { cancelJob, isFree, resume, sendHome, startRescue } from './robots';
 import { batteryCap, ROBOTS } from './robotTypes';
+import { isBase } from './places';
 import { canAfford, type Sim } from './sim';
 import { Ground, inMap } from './terrain';
 import type { Group, Item, Lane, Robot, RobotType, Standing } from './types';
@@ -130,7 +131,7 @@ export function setKit(sim: Sim, rid: string, spare: boolean, cover: boolean): s
   const r = sim.robot(rid);
   if (!r) return 'No such robot';
   const p = r.at ? sim.place(r.at) : null;
-  if (!p || p.kind !== 'city' || !p.joined || r.job) return 'Loadouts change at a base';
+  if (!p || !isBase(p) || r.job) return 'Loadouts change at a base';
   r.spare = spare;
   r.cover = cover;
   r.battery = Math.min(r.battery, batteryCap(r));
@@ -139,7 +140,7 @@ export function setKit(sim: Sim, rid: string, spare: boolean, cover: boolean): s
 
 export function assemble(sim: Sim, place: string, type: RobotType, group: string | null = null): string {
   const p = sim.place(place);
-  if (!p || p.kind !== 'city' || !p.joined) return 'Robots are built at bases';
+  if (!p || p.kind !== 'city' || !p.joined) return 'Robots are built in cities';
   const queued = sim.s.places.reduce((n, q) => n + q.yard.length, 0);
   if (sim.s.robots.length + queued >= sim.fleetCap()) return `Fleet allowance is full (${sim.fleetCap()}). Connect places and deliver more to raise it`;
   const cost = ROBOTS[type].cost;
@@ -204,9 +205,11 @@ export function addStanding(sim: Sim, a: string, b: string, group: string, good:
   if (sim.s.standing.some((q) => q.group === group && q.good === good && ((q.a === a && q.b === b) || (q.both && both && q.a === b && q.b === a)))) return 'That standing order already exists';
   const s: Standing = { id: sim.id('q'), a, b, good, both, group, priority: 2, level: 1, paused: false, moved: 0, note: 'Waiting for a free robot' };
   sim.s.standing.push(s);
+  sim.links();
   return s;
 }
 export function removeStanding(sim: Sim, id: string) {
   sim.s.standing = sim.s.standing.filter((q) => q.id !== id);
+  sim.links();
 }
 export type { Robot };

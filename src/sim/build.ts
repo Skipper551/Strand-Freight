@@ -1,4 +1,5 @@
 import type { GoodId, Stock } from './goods';
+import { centreCrew, openCentre } from './centre';
 import { layTrack, railhead, supplyByRail } from './rail';
 import type { Sim } from './sim';
 import { repairTick } from './upkeep';
@@ -31,7 +32,7 @@ export const ROAD_PART = 24;
 
 const LETTERS = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir', 'Gorse', 'Hazel', 'Ivy', 'Juniper', 'Larch', 'Maple', 'Nettle', 'Oak', 'Pine', 'Rowan', 'Sedge', 'Thorn', 'Willow', 'Yew'];
 export function siteName(sim: Sim, base: string) {
-  const n = sim.s.structs.filter((s) => s.name.startsWith(base)).length;
+  const n = sim.s.structs.filter((s) => s.name.startsWith(base)).length + sim.s.places.filter((p) => p.dc && p.name.startsWith(base)).length;
   return `${base} ${LETTERS[n % LETTERS.length]}${n >= LETTERS.length ? ` ${Math.floor(n / LETTERS.length) + 1}` : ''}`;
 }
 
@@ -214,7 +215,7 @@ export function bridgeAt(sim: Sim, x: number, y: number, reach: number): Struct 
 
 export function crewTime(s: Struct) {
   const n = (s.pts?.length ?? 0) / 2;
-  return s.kind === 'generator' || s.kind === 'shelter' ? STRUCTS[s.kind].crew : s.kind === 'bridge' ? 120 + 14 * n : s.kind === 'road' ? 5 * n : 200;
+  return s.kind === 'generator' || s.kind === 'shelter' ? STRUCTS[s.kind].crew : s.kind === 'bridge' ? 120 + 14 * n : s.kind === 'road' ? 5 * n : s.kind === 'dc' ? centreCrew(s.mods!) : 200;
 }
 
 /** Where a site's crew is standing. */
@@ -223,7 +224,7 @@ export const crewSpot = (sim: Sim, s: Struct) => (s.kind === 'rail' ? railhead(s
 export function buildTick(sim: Sim, minutes: number) {
   supplyByRail(sim);
   let changed = repairTick(sim);
-  for (const s of sim.s.structs) {
+  for (const s of [...sim.s.structs]) {
     if (s.kind === 'rail') {
       if (s.state !== 'done' && layTrack(sim, s, minutes)) changed = true;
       continue;
@@ -241,6 +242,10 @@ export function buildTick(sim: Sim, minutes: number) {
         s.state = 'done';
         s.cond = 100;
         changed = true;
+        if (s.kind === 'dc') {
+          openCentre(sim, s);
+          continue;
+        }
         const left = s.project ? sim.s.structs.filter((q) => q.project === s.project && q.state !== 'done').length : 0;
         if (!left) sim.log('good', s.kind === 'road' ? `${s.name.replace(/ \d+$/, '')} is finished` : s.kind === 'bridge' ? `${s.name} is open` : s.kind === 'shelter' ? `${s.name} is up` : `${s.name} is running`, { ref: s.id });
         if (s.kind === 'generator' && !sim.s.milestones.power) sim.s.milestones.power = sim.min;

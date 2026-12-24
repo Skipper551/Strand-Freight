@@ -1,6 +1,6 @@
 import { DAY } from './const';
 import { GOODS, type GoodId } from './goods';
-import { PLACE_DEFS } from './places';
+import { defOf } from './places';
 import type { Sim } from './sim';
 import type { Place, WorldEvent } from './types';
 import { rerouteAll } from './commands';
@@ -53,7 +53,7 @@ function plan(sim: Sim) {
   const joined = sim.s.places.filter((p) => p.joined && p.kind !== 'dc');
   if (joined.length < 3) return;
   const quiet = (p: Place) => !w.events.some((e) => e.node === p.id);
-  const uses = (p: Place, g: GoodId) => !!PLACE_DEFS.find((d) => d.key === p.key)?.uses[g];
+  const uses = (p: Place, g: GoodId) => !!defOf(p.key).uses[g];
   const opts: { kind: Kind; node: string; good?: GoodId; w: number }[] = [];
   for (const p of joined.filter(quiet)) {
     if (uses(p, 'medicine')) opts.push({ kind: 'outbreak', node: p.id, w: 1 });

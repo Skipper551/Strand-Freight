@@ -1,8 +1,8 @@
 import { CAUTION, findPath, RESERVE, toCharger, type PathResult } from './graph';
 import { GOOD_IDS, GOODS, kgOf, type GoodId } from './goods';
-import { defOf } from './places';
-import { giveJob, isFree, sendHome, startRescue } from './robots';
-import { batteryCap, payload, type Kit } from './robotTypes';
+import { defOf, isBase } from './places';
+import { giveJob, isFree, sendHome, sendRepair, startRescue } from './robots';
+import { batteryCap, payload, ROBOT_TYPES, ROBOTS, type Kit } from './robotTypes';
 import { whyNoRoute } from './explain';
 import type { Sim } from './sim';
 import type { Group, Item, Robot } from './types';
@@ -108,6 +108,16 @@ export function tripTime(sim: Sim, kit: Kit, from: string, to: string, load: num
   return t;
 }
 
+/** Why no robot can bring anything to a site from anywhere on the network, or an empty string when one can. */
+export function cutOff(sim: Sim, st: { id: string; x: number; y: number }): string {
+  const from = sim.s.places.filter((p) => p.joined).sort((a, b) => Math.hypot(a.x - st.x, a.y - st.y) - Math.hypot(b.x - st.x, b.y - st.y));
+  for (const type of ROBOT_TYPES) for (const p of from) if (Number.isFinite(tripTime(sim, { type, spare: true, cover: false }, p.id, st.id, 0))) return '';
+  const kit: Kit = { type: 'light', spare: true, cover: false };
+  for (const p of from) if (findPath(sim, kit, { at: p.id }, st.id, 1e6, 0, { ignoreBattery: true })) return `Too far from power. The way from ${p.name} needs a generator, or a robot would not get back`;
+  const why = whyNoRoute(sim, kit, from[0].id, st.id);
+  return /cannot cross/.test(why) ? `${why}. Open the lane there and change that part of it` : why;
+}
+
 /** Who should supply a node: quickest round for a robot from the closest base, among those with enough to spare. */
 export function rankSources(sim: Sim, dst: string, g: GoodId | null, qty: number): string[] {
   const d = sim.node(dst);
@@ -141,9 +151,9 @@ export function shortage(sim: Sim, node: string, g: GoodId): number {
 export function pack(sim: Sim, r: Kit, src: string, dst: string, only: GoodId | null, level = 1): { items: Item[]; urgency: number } {
   const cap = payload(r);
   const p = sim.place(dst);
-  const takes = p ? defOf(p.key).uses : (sim.struct(dst)?.need ?? {});
+  const takes = p ? (p.dc ? null : defOf(p.key).uses) : (sim.struct(dst)?.need ?? {});
   const list = (only ? [only] : GOOD_IDS)
-    .filter((g) => takes[g])
+    .filter((g) => !takes || takes[g])
     .map((g) => {
       const cut = p ? sim.target(p, g) * (1 - level) : 0;
       return { g, want: Math.floor(sim.want(dst, g) - cut + 0.5), spare: sim.give(src, dst, g), u: shortage(sim, dst, g) };
@@ -199,9 +209,11 @@ export function autoDispatch(sim: Sim) {
 function assign(sim: Sim, r: Robot, g: Group): boolean {
   const s = sim.s;
   if (!g) return false;
-  const base = sim.place(r.at!)?.kind === 'city' && sim.place(r.at!)!.joined;
+  const here = sim.place(r.at!);
+  const base = !!here && isBase(here);
   if (r.cond < 45) {
     if (!base) sendHome(sim, r);
+    else if (!here.benches) sendRepair(sim, r);
     return true;
   }
   if (base && (r.spare !== g.spare || r.cover !== g.cover)) {
@@ -242,15 +254,15 @@ function assign(sim: Sim, r: Robot, g: Group): boolean {
     if (o.group !== g.id || o.paused) continue;
     const res = [consider(o.a, o.b, o.good, PRIO[o.priority], o.level, o.id)];
     if (o.both) res.push(consider(o.b, o.a, o.good, PRIO[o.priority], o.level, o.id));
+    // This robot cannot get to the start. That says nothing about the order itself.
+    if (res.includes('unreachable') && !res.includes('ok') && !res.includes('range')) continue;
     o.note = res.includes('ok')
       ? ''
       : res.includes('range')
         ? whyNoRoute(sim, r, o.a, o.b)
-        : res.includes('unreachable')
-          ? whyNoRoute(sim, r, r.at!, o.a)
-          : res.includes('small')
-            ? 'Waiting for a load worth sending'
-            : 'Both ends are stocked, or the source has nothing to spare';
+        : res.includes('small')
+          ? 'Waiting for a load worth sending'
+          : 'Both ends are stocked, or the source has nothing to spare';
   }
   if (g.build)
     for (const st of openSites(sim)) {
@@ -259,7 +271,11 @@ function assign(sim: Sim, r: Robot, g: Group): boolean {
   cands.sort((p, q) => q.score - p.score);
   for (const c of cands.slice(0, 4)) {
     // The scores assume a full battery. Check the whole trip with the charge it really has.
-    if (planTrip(sim, r, c.src, c.dst, c.items).ok && haul(sim, r, c.src, c.dst, c.items, 1e12, c.so)) return true;
+    const plan = planTrip(sim, r, c.src, c.dst, c.items);
+    if (plan.ok && haul(sim, r, c.src, c.dst, c.items, 1e12, c.so)) return true;
+    // With a full battery this is the real answer, not just a robot that needs to charge first.
+    const so = c.so && r.battery > batteryCap(r) * 0.9 ? s.standing.find((q) => q.id === c.so) : null;
+    if (so && plan.why) so.note = `${ROBOTS[r.type].name}s: ${plan.why}${/enerator|charger on/.test(plan.why) ? '' : '. A generator on the way would help'}`;
   }
   if (cands.length && !base) {
     sendHome(sim, r);

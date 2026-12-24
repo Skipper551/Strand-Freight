@@ -23,6 +23,7 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     }
     if (best) return best;
     for (const c of s.s.wild.camps) if (Math.hypot(c.x - m.x, c.y - m.y) < 14 / z) return { kind: 'camp', id: c.id };
+    for (const b of s.s.wild.bts) if (!game.forecast && z > 1.9 && Math.hypot(b.x - m.x, b.y - m.y) < 16 / z) return { kind: 'bt', id: b.id };
     for (const p of s.s.places) if (Math.hypot(p.x - m.x, p.y - m.y) < 24 / z) return { kind: 'place', id: p.id };
     for (const q of s.s.structs) if ((q.kind !== 'road' && q.kind !== 'rail' || q.state !== 'done') && Math.hypot(q.x - m.x, q.y - m.y) < 13 / z) return { kind: 'struct', id: q.id };
     bd = 8 / z;

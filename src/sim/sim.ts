@@ -2,7 +2,8 @@ import { DAY, TICKS_PER_MIN } from './const';
 import { BASE_RATE, buildGraph, GEN_RADIUS, GEN_RATE, SHELTER_RADIUS, SITE_REACH, type Graph } from './graph';
 import { GOODS, type GoodId, type Stock } from './goods';
 import { laneGeo, type LaneGeo } from './lanes';
-import { defOf, PLACE_DEFS } from './places';
+import { centreWant, shareOf, through, worksNeed } from './centre';
+import { defOf, isBase, PLACE_DEFS } from './places';
 import { Rng } from './rng';
 import { generateTerrain, H, N, W, type Terrain } from './terrain';
 import type { Lane, LogEntry, Place, RailLine, Robot, RobotType, State, Struct, Wild } from './types';
@@ -46,6 +47,8 @@ export class Sim {
   version = 0;
   trailVersion = 0;
   pathCache = new Map<string, number>();
+  serveCache = new Map<string, Place[]>();
+  holdCache = new Map<string, GoodId[]>();
   private _graph: Graph | null = null;
   private _nodes: Node[] | null = null;
   private _geo = new Map<string, LaneGeo>();
@@ -116,6 +119,7 @@ export class Sim {
     this._nodes = null;
     this._lanes.clear();
     this.pathCache.clear();
+    this.links();
     for (const k of [...this._geo.keys()]) if (!this.s.lanes.some((l) => l.id === k)) this._geo.delete(k);
     this.road.fill(0);
     this.bridge.fill(0);
@@ -126,7 +130,10 @@ export class Sim {
         for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(W - 1, x + r); xx++)
           if (Math.hypot(xx + 0.5 - x, yy + 0.5 - y) <= r) m[yy * W + xx] = 1;
     };
-    for (const p of this.s.places) if (p.kind === 'city' && p.joined) cover(p.x, p.y, 6);
+    for (const p of this.s.places) {
+      if (isBase(p)) cover(p.x, p.y, 6);
+      if (p.dc) cover(p.x, p.y, 3.5, this.dry);
+    }
     for (const st of this.s.structs) {
       if (st.state !== 'done') continue;
       if (st.cond <= 10) continue;
@@ -149,7 +156,7 @@ export class Sim {
     if (this._nodes) return this._nodes;
     const out: Node[] = this.s.places.map((p) => ({
       id: p.id, name: p.name, x: p.x, y: p.y, r: p.kind === 'city' ? 5 : 3.5,
-      charge: p.kind === 'city' && p.joined ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
+      charge: isBase(p) ? BASE_RATE : 0, docks: p.docks, kind: p.kind,
     }));
     for (const s of this.s.structs)
       if (s.state === 'supply' || s.fix) out.push({ id: s.id, name: s.name, x: s.x, y: s.y, r: s.kind === 'rail' ? 7 : SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' && s.cond > 10 ? GEN_RATE : 0, docks: s.kind === 'rail' ? 4 : 2, kind: 'site' });
@@ -234,6 +241,7 @@ export class Sim {
 
   /** Crates a place aims to keep of something it uses. */
   target(p: Place, g: GoodId) {
+    if (p.dc) return Math.max(1, shareOf(this, p, g) + worksNeed(p, g));
     const def = defOf(p.key);
     return Math.max(4, (def.uses[g] ?? 0) * p.size * useMul(p, g) * (this.hubs.has(p.id) ? 3 : 2));
   }
@@ -241,6 +249,7 @@ export class Sim {
   want(node: string, g: GoodId): number {
     const p = this.place(node);
     if (p) {
+      if (p.dc) return centreWant(this, p, g);
       const def = defOf(p.key);
       if (!def.uses[g]) return 0;
       return Math.max(0, this.target(p, g) - (p.stock[g] ?? 0) - this.due(node, g));
@@ -267,10 +276,15 @@ export class Sim {
     const a = this.place(from);
     const b = this.place(to);
     if (!spare || !a || !b) return spare;
-    const use = (p: Place) => (defOf(p.key).uses[g] ?? 0) * p.size * useMul(p, g);
+    if (b.dc && worksNeed(b, g) > 0) return spare;
+    // A centre stands in for the places behind it.
+    const use = (p: Place) => (p.dc ? through(this, p, g, p === a ? to : from) : (defOf(p.key).uses[g] ?? 0) * p.size * useMul(p, g));
     const net = (defOf(a.key).makes[g] ?? 0) * a.size - use(a);
     const ua = use(a);
     const ub = use(b);
+    if (a.dc && !b.dc && (defOf(b.key).makes[g] ?? 0) * b.size > ub) return 0;
+    // Nobody behind the centre uses it, so it only takes what the giver has too much of.
+    if (b.dc && ua && !ub && net <= 0) return Math.max(0, Math.min(spare, Math.floor((a.stock[g] ?? 0) - this.held(from, g) - this.target(a, g))));
     if (net > 0 || !ua || !ub || !b.joined) return spare;
     const even = ((a.stock[g] ?? 0) - this.held(from, g)) * ub - ((b.stock[g] ?? 0) + this.due(to, g)) * ua;
     return Math.max(0, Math.min(spare, Math.floor(even / (ua + ub))));
@@ -279,10 +293,20 @@ export class Sim {
   fleetCap() {
     const j = this.s.places.filter((p) => p.joined);
     const cities = j.filter((p) => p.kind === 'city').length - 1;
-    return Math.min(140, 4 + (j.length - 1 - cities) * 3 + cities * 12 + Math.floor(Math.sqrt(this.s.stats.delivered / 14)));
+    const towns = j.filter((p) => p.kind === 'settlement').length;
+    return Math.min(140, 4 + towns * 3 + cities * 12 + Math.floor(Math.sqrt(this.s.stats.delivered / 14)));
   }
-  bases() {
+  cities() {
     return this.s.places.filter((p) => p.kind === 'city' && p.joined);
+  }
+  /** Cities, and centres where robots can charge. */
+  bases() {
+    return this.s.places.filter(isBase);
+  }
+  /** Forgets which places a centre serves. Call after changing standing orders. */
+  links() {
+    this.serveCache.clear();
+    this.holdCache.clear();
   }
 
   spawnRobot(type: RobotType, at: string, cond = 100): Robot {

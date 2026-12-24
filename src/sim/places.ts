@@ -1,4 +1,5 @@
 import type { GoodId } from './goods';
+import type { Place } from './types';
 
 export interface PlaceDef {
   key: string;
@@ -76,5 +77,13 @@ export const PLACE_DEFS: PlaceDef[] = [
   },
 ];
 
-const byKey = new Map(PLACE_DEFS.map((d) => [d.key, d]));
-export const defOf = (key: string) => byKey.get(key as (typeof PLACE_DEFS)[number]['key'])!;
+/** Distribution centres make and use nothing themselves. They are not part of the generated map. */
+export const DC_DEF: PlaceDef = {
+  key: 'dc', name: 'Distribution centre', kind: 'settlement', blurb: 'Holds goods close to where they are needed, so robots make short trips and trains have somewhere to unload.',
+  makes: {}, uses: {}, needs: [], dist: [0, 0], angle: [0, 0], joinAt: 0,
+};
+const byKey = new Map([...PLACE_DEFS, DC_DEF].map((d) => [d.key, d]));
+export const defOf = (key: string) => byKey.get(key)!;
+
+/** A place robots can charge at and call home. */
+export const isBase = (p: Place) => p.joined && (p.kind === 'city' || (p.kind === 'dc' && p.bays > 0));

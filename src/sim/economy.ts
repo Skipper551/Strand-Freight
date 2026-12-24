@@ -1,10 +1,11 @@
 import { GOODS, type GoodId, type Stock } from './goods';
-import { PLACE_DEFS, type PlaceDef } from './places';
+import { centreTick, stow } from './centre';
+import { defOf, type PlaceDef } from './places';
 import { assemble } from './commands';
 import { DAY, type Sim } from './sim';
 import type { Item, Order, Place } from './types';
 
-const def = (p: Place) => PLACE_DEFS.find((d) => d.key === p.key)!;
+const def = (p: Place) => defOf(p.key);
 const WEIGHT: Partial<Record<GoodId, number>> = { provisions: 3, medicine: 2 };
 export const MAX_SIZE = { city: 5, settlement: 4, dc: 1 };
 /** Share of every need a place covers by scraping along on its own. */
@@ -43,7 +44,12 @@ export const storeCap = (p: Place, g: GoodId) =>
 export function economyTick(sim: Sim, minutes: number) {
   const dt = minutes / DAY;
   const s = sim.s;
+  sim.links();
   for (const p of s.places) {
+    if (p.dc) {
+      if (minutes) centreTick(sim, p, minutes);
+      continue;
+    }
     const d = def(p);
     p.effects = p.effects.filter((e) => e.until > sim.min);
     if (minutes === 0) for (const g of Object.keys(d.uses) as GoodId[]) p.fill[g] = 0.6;
@@ -158,6 +164,15 @@ export function trustGain(sim: Sim, p: Place, items: Item[]): number {
 /** Hands goods over to a place and settles orders and reputation. */
 export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, carrier: string) {
   const s = sim.s;
+  if (p.dc) {
+    // A stop on the way, so it does not count as delivered yet.
+    for (const it of items) {
+      const good = Math.round(it.qty * Math.max(0, quality));
+      stow(p, it.good, good);
+      p.received += good;
+    }
+    return;
+  }
   const wasTrust = p.trust;
   let late = false;
   let filled = false;
@@ -223,7 +238,7 @@ export function loseCargo(sim: Sim, dst: string, items: Item[], why: string) {
   if (!n) return;
   sim.s.stats.lost += n;
   // Nobody blames you as much for a robbery as for a load left to rot.
-  if (p) p.trust = Math.max(5, p.trust - (why === 'stolen' ? Math.min(1, n / 12) : Math.min(6, 2 + n / 6)));
+  if (p && !p.dc) p.trust = Math.max(5, p.trust - (why === 'stolen' ? Math.min(1, n / 12) : Math.min(6, 2 + n / 6)));
 }
 
 export type { Order };

@@ -1,8 +1,10 @@
 import { useState } from 'preact/hooks';
 import { game, type Tool } from '../game';
 import { planPave, STRUCTS } from '../sim/build';
+import { centreCost, FIRST } from '../sim/centre';
 import { GOODS, kgOf, type GoodId, type Stock } from '../sim/goods';
 import { offLane } from '../sim/alerts';
+import { cutOff } from '../sim/dispatch';
 import { buildTrain, isOpen, isStation, laid, planRail, railSide, railTime, RAIL_FEED, removeRail, TRAIN_BUILD, TRAIN_COST, TRAIN_KG, TRAINS_PER_LINE } from '../sim/rail';
 import type { Lane, RailLine, Struct, Train } from '../sim/types';
 import { sfx } from './audio';
@@ -27,6 +29,7 @@ const TOOLS: { t: Tool; name: string; note: string; text: string; cost?: Stock }
   { t: 'shelter', name: 'Shelter', note: dur(STRUCTS.shelter.crew), text: STRUCTS.shelter.blurb, cost: STRUCTS.shelter.cost },
   { t: 'road', name: 'Road', note: 'per 2.4 km', text: 'Paves a lane. Faster, kinder to robots, and gentler to climb, so Coursers can use it.', cost: { ceramics: 12, resins: 6 } },
   { t: 'bridge', name: 'Bridge', note: 'by length', text: 'Carries any robot over a river dry. Point at a crossing to see what it takes.' },
+  { t: 'dc', name: 'Distribution centre', note: 'you choose', text: 'Storage, docks, charging and repair away from the cities. Robots make shorter trips, and track can end at one.', cost: centreCost(FIRST) },
   { t: 'rail', name: 'Track', note: 'base to base', text: 'Trains move six tonnes at a time. Track needs gentle ground and power beside it.' },
 ];
 
@@ -75,6 +78,7 @@ export function SiteNeeds({ s }: { s: Struct }) {
     <div class="needs">
       {side && <p class="note">Beside the track, so its crews bring the materials.</p>}
       {!side && offLane(g.sim, s) && <p class="note bad">No lane reaches it. Lay one to the marker first.</p>}
+      {!side && !offLane(g.sim, s) && cutOff(g.sim, s) && <p class="note bad">No robot can reach it. {cutOff(g.sim, s)}.</p>}
       {open.length > 1 && (
         <button class="all" onClick={() => g.openDraft(s.id, null, 1)}>
           <span>Send a mixed load</span>
@@ -110,7 +114,7 @@ export function Sites() {
   const crew = g.sim.s.groups.filter((q) => q.build).map((q) => q.name);
   return (
     <>
-      {all.length > 0 && <p class="empty">{crew.length ? `${crew.join(' and ')} will haul these on their own. Send is there if you want one sooner.` : 'Nobody hauls these on their own yet. Send loads by hand, or let a group haul to building sites in the Standing tab.'}</p>}
+      {all.length > 0 && <p class="empty">{crew.length ? `${crew.join(' and ')} will haul these on their own, where a robot can reach them. Send is there if you want one sooner.` : 'Nobody hauls these on their own yet. Send loads by hand, or let a group haul to building sites in the Standing tab.'}</p>}
       {[...projects.entries()].map(([id, list]) => {
         const total = g.sim.s.structs.filter((q) => q.project === id && q.kind === 'road').length;
         // The next part that is still short of something nobody is bringing.

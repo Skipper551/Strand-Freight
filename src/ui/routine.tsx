@@ -31,10 +31,6 @@ export function Routine() {
           New standing order
         </button>
       )}
-      {s.s.standing.map((o) => (
-        <StandingCard key={o.id} o={o} />
-      ))}
-      {!s.s.standing.length && !g.soDraft && <p class="empty">A standing order keeps two places supplied from each other. A group of robots looks after it.</p>}
       <h4>Groups</h4>
       {s.s.groups.map((q) => (
         <GroupCard key={q.id} q={q} />
@@ -42,6 +38,11 @@ export function Routine() {
       <button class="ghost" onClick={() => (addGroup(s), poke())}>
         Add a group
       </button>
+      {s.s.standing.length > 0 && <h4>Standing orders</h4>}
+      {s.s.standing.map((o) => (
+        <StandingCard key={o.id} o={o} />
+      ))}
+      {!s.s.standing.length && !g.soDraft && <p class="empty">A standing order keeps two places supplied from each other. A group of robots looks after it.</p>}
     </>
   );
 }
@@ -179,6 +180,7 @@ function GroupCard({ q }: { q: Group }) {
               <option value="safe">Safest, avoids MULEs, waits out rain</option>
             </select>
           </label>
+          {q.caution === 'safe' && <p class="note">They take the safest of the lanes there are. Where a single lane passes a camp, they still have to use it.</p>}
           <label class="tick">
             <input type="checkbox" checked={q.build} onChange={() => ((q.build = !q.build), poke())} /> Haul materials to building sites
           </label>
@@ -314,7 +316,7 @@ export function Fleet() {
           </select>
         </label>
       )}
-      {s.bases().map((b) => (
+      {s.cities().map((b) => (
         <Yard key={b.id} p={b} />
       ))}
     </>
@@ -328,6 +330,8 @@ const yardGroup = () => {
   return gs.find((q) => q.id === game.yardGroup)?.id ?? gs[0].id;
 };
 
+/** Place names lose their second half in a narrow row. */
+const short = (t: string) => t.replace(/ (Knot City|Farm|Yard|Hollow|Infirmary|Station)/g, '');
 function RobotLine({ r }: { r: Robot }) {
   const g = game;
   const st = robotStatus(r);
@@ -341,9 +345,9 @@ function RobotLine({ r }: { r: Robot }) {
         <b>{r.name}</b>
         <Bar v={r.battery / batteryCap(r)} />
         <span class={st.tone} title={q ? `${st.text}. Group: ${q.name}` : st.text}>
-          {q && <u style={{ color: q.color }}>{q.name}</u>}
-          {st.text}
+          {short(st.text)}
         </span>
+        {r.cond < 60 && r.state !== 'stranded' && <em class={r.cond < 45 ? 'bad' : 'warn'} title="Condition. Worn robots fall more often">worn {Math.round(r.cond)}%</em>}
       </button>
       {r.state === 'stranded' && !r.rescuer && (
         <button
@@ -363,11 +367,11 @@ function RobotLine({ r }: { r: Robot }) {
 function Yard({ p }: { p: Place }) {
   const g = game;
   const s = g.sim;
-  const [open, setOpen] = useState(s.bases().length === 1);
+  const [open, setOpen] = useState(s.cities().length === 1);
   const full = s.s.robots.length + s.s.places.reduce((n, q) => n + q.yard.length, 0) >= s.fleetCap();
   return (
     <div class="yard">
-      {s.bases().length > 1 && (
+      {s.cities().length > 1 && (
         <button class="ghost" onClick={() => setOpen(!open)}>
           {p.name} {open ? '' : '...'}
         </button>

@@ -261,3 +261,13 @@ h1 { font-weight: 300; font-size: clamp(38px, 5.6vw, 76px); text-transform: uppe
 .right.see.away { opacity: 0.14; }
 .log { white-space: normal; text-align: left; grid-template-columns: 74px minmax(0, 1fr); padding-right: 14px; box-sizing: border-box; } .log em { white-space: nowrap; } .log span { min-width: 0; overflow-wrap: anywhere; }
 .coach { bottom: 62px; } .toast { bottom: 112px; }
+
+.mods > div { display: grid; grid-template-columns: 1fr 30px 44px 30px; align-items: center; gap: 6px; padding: 4px 4px; border-bottom: 1px solid var(--line); }
+.mods b { text-align: center; font-family: var(--mono); font-weight: 400; font-size: 17px; }
+.mods button, .modrow button { padding: 0; display: grid; place-items: center; text-align: center; height: 28px; line-height: 1; font-size: 17px; }
+.modrow { display: grid; grid-template-columns: 1fr 52px 58px 28px; gap: 8px; align-items: center; padding: 4px; }
+.modrow b { font-family: var(--mono); font-weight: 400; } .modrow i { color: var(--warn); font-style: normal; font-size: 13px; }
+.modrow em { font-family: var(--mono); font-size: 13px; color: var(--dim); text-align: right; white-space: nowrap; } .modrow em.warn { color: var(--warn); }
+.limit { margin: 8px 0; padding: 8px 10px; border-left: 2px solid var(--warn); background: rgba(233,200,116,.07); line-height: 1.4; }
+.limit b { color: var(--warn); font-weight: 500; } .limit span { color: var(--dim); }
+.picks { columns: 2; column-gap: 10px; padding: 4px; } .picks .tick { break-inside: avoid; } .picks .tick:first-child, .picks .note { column-span: all; }

@@ -90,7 +90,7 @@ export function survey(sim: Sim, kit: Kit, spans: { lane: Pick<Lane, 'pts' | 'st
   }
   if (load > 0.75) out.reasons.push({ text: `Heavy load: slower, and falls hurt more`, tone: 'plain' });
   if (rain / Math.max(1, n) > 0.08) out.reasons.push({ text: 'Timefall on the way: slower, and it eats at cargo', tone: 'warn' });
-  if (out.mule > 0.02) out.reasons.push({ text: `MULE ground: ${pct(out.mule)} chance of an ambush`, tone: 'bad' });
+  if (out.mule > 0.003) out.reasons.unshift({ text: `Passes a MULE camp: ${pct(out.mule)} chance of losing cargo`, tone: 'bad' });
   return out;
 }
 

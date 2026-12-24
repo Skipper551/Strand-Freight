@@ -14,8 +14,8 @@ export interface Pt {
 export type StepCost = (cell: number, grade: number, dist: number) => number;
 
 /** What a robot minds about ground: time, and the risk of a fall or an ambush priced in minutes. */
-export function robotCost(sim: Sim, type: RobotType, load = 0.6): StepCost {
-  const max = ROBOTS[type].maxSteep * 0.9;
+export function robotCost(sim: Sim, type: RobotType, load = 0.6, keep = 0.9): StepCost {
+  const max = ROBOTS[type].maxSteep * keep;
   return (cell, grade, d) => {
     const c = cellInfo(sim, cell, grade, false);
     // Keep a little clear of the limit, because the finished line is smoothed.
@@ -172,17 +172,39 @@ export class RouteField {
   }
 }
 
+/** Stretches of a finished line that the cost says cannot be walked, counting the climb both ways. */
+function tooHard(sim: Sim, line: Pt[], cost: StepCost, land: { h: Float32Array }): number {
+  // A lane is resampled once more when it is saved, so look at that line.
+  const { pts, step } = resample(line, 0);
+  const n = pts.length / 2;
+  const h: number[] = [];
+  for (let i = 0; i < n; i++) h.push(heightAt(land, pts[2 * i], pts[2 * i + 1]));
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const c = cellAt(pts[2 * i], pts[2 * i + 1]);
+    const up = i < n - 1 ? (h[i + 1] - h[i]) / step : 0;
+    const back = i ? (h[i - 1] - h[i]) / step : 0;
+    if (cost(c, up, 1) === Infinity || cost(c, back, 1) === Infinity) bad++;
+  }
+  return bad;
+}
+
 /** Rounds off the grid corners as far as it can without pushing the line onto ground it should avoid. */
-export function smoothRoute(sim: Sim, pts: Pt[], cost: StepCost): Pt[] {
-  let last: Pt[] = pts;
-  for (const k of [5, 3, 1, 0]) {
+export function smoothRoute(sim: Sim, pts: Pt[], cost: StepCost, land: { h: Float32Array } = sim.terrain): Pt[] {
+  let best: Pt[] = pts;
+  let least = Infinity;
+  for (const k of [5, 3, 2, 1, 0]) {
     const r = resample(pts, k).pts;
     const line: Pt[] = [];
     for (let i = 0; i < r.length; i += 2) line.push({ x: r[i], y: r[i + 1] });
-    last = line;
-    if (line.every((p, i) => i === 0 || cost(cellAt(p.x, p.y), 0, 1) < Infinity)) return line;
+    const bad = tooHard(sim, line, cost, land);
+    if (bad < least) {
+      least = bad;
+      best = line;
+    }
+    if (!bad) break;
   }
-  return last;
+  return best;
 }
 
 /** One finished route through a list of points, or null when some stretch has no way through. */
@@ -193,5 +215,5 @@ export function routeThrough(sim: Sim, ways: Pt[], cost: StepCost, land?: { h: F
     if (!p) return null;
     out.push(...p.slice(1));
   }
-  return smoothRoute(sim, out, cost);
+  return smoothRoute(sim, out, cost, land);
 }

@@ -25,6 +25,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
   }
   if (g.tool === 'road') return { text: g.roadStart ? 'Click where the road should end' : g.roadPick ? 'Click where the road should start, or pave the whole lane from the panel' : 'Point at a lane to pave' };
   if (g.tool === 'bridge') return { text: g.bridgePick ? 'Click to mark this crossing' : 'Point at a river' };
+  if (g.tool === 'dc') return { text: 'Choose modules on the right, then click a spot on a lane' };
   if (g.tool === 'shelter') return { text: 'Click a spot on a lane. Robots with goods that spoil will wait there while it rains' };
   if (g.tool === 'generator') return { text: 'Click a spot on or beside a lane. Robots inside the circle can recharge' };
   if (first) {
@@ -36,7 +37,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
     return { text: 'Tallow Farm is running short. Click its order on the left' };
   }
   if (g.draft) return null;
-  const joined = s.places.filter((p) => p.joined).length;
+  const joined = s.places.filter((p) => p.joined && !p.dc).length;
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
   if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is in the Build tab', tone: 'goal' };
   const def = PLACE_DEFS.find((d) => d.key === next.key)!;

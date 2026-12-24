@@ -4,6 +4,8 @@ import { GOODS, kgOf } from './goods';
 import { stepCost } from './move';
 import { batteryCap, payload, ROBOTS } from './robotTypes';
 import { TICKS_PER_MIN } from './const';
+import { fits } from './centre';
+import { isBase } from './places';
 import type { Sim } from './sim';
 import { cellAt, Ground } from './terrain';
 import type { Job, Leg, Robot } from './types';
@@ -260,7 +262,7 @@ function chargeCheck(sim: Sim, r: Robot) {
 export function chargerOf(sim: Sim, r: Robot): { id: string; slots: number; rate: number } | null {
   if (r.at) {
     const p = sim.place(r.at);
-    if (p && p.kind === 'city' && p.joined) return { id: p.id, slots: p.bays, rate: 3.4 };
+    if (p && isBase(p)) return { id: p.id, slots: p.bays, rate: 3.4 };
     if (!sim.chargeAt(r.at)) return null;
   }
   let best: { id: string; slots: number; rate: number } | null = null;
@@ -317,6 +319,11 @@ export function minuteRobots(sim: Sim) {
         finishTimer(sim, r);
         continue;
       }
+      const to = r.state === 'unload' ? sim.place(r.at!) : null;
+      if (to && !fits(to, r.cargo.reduce((k, i) => k + i.qty, 0))) {
+        r.wait = `Waiting for room in storage at ${n.name}`;
+        continue;
+      }
       if ((dock.get(r.at!) ?? 0) < n.docks) {
         inc(dock, r.at!);
         r.wait = '';
@@ -364,6 +371,16 @@ export function minuteRobots(sim: Sim) {
       } else r.wait = `Waiting for a repair bench at ${p.name}`;
     } else if (r.state === 'idle') idle(sim, r, now);
   }
+  const wait = new Map<string, number>();
+  for (const r of queue) if (r.at && r.wait.startsWith('Waiting for a ')) inc(wait, r.at + r.wait[14]);
+  for (const p of sim.s.places) {
+    if (!p.joined) continue;
+    const f = (p.flow ??= { docks: { busy: 0, queue: 0 }, bays: { busy: 0, queue: 0 }, benches: { busy: 0, queue: 0 } });
+    for (const [k, used, c] of [['docks', dock, 'l'], ['bays', plug, 'c'], ['benches', bench, 'r']] as const) {
+      f[k].busy += ((p[k] ? (used.get(p.id) ?? 0) / p[k] : 0) - f[k].busy) / 720;
+      f[k].queue += ((wait.get(p.id + c) ?? 0) - f[k].queue) / 720;
+    }
+  }
 }
 
 function idle(sim: Sim, r: Robot, now: number) {
@@ -390,8 +407,8 @@ function idle(sim: Sim, r: Robot, now: number) {
     return;
   }
   const p = r.at ? sim.place(r.at) : null;
-  if (p && p.kind === 'city' && p.joined) {
-    if (r.cond < 70) {
+  if (p && isBase(p)) {
+    if (r.cond < 70 && p.benches) {
       r.state = 'repair';
       r.waitSince = now;
     } else if (r.battery < batteryCap(r) * 0.96) {
@@ -468,6 +485,12 @@ export function cancelJob(sim: Sim, r: Robot, _why = '') {
 
 export function nearestBase(sim: Sim, r: { x: number; y: number }) {
   return sim.bases().reduce((a, b) => (Math.hypot(b.x - r.x, b.y - r.y) < Math.hypot(a.x - r.x, a.y - r.y) ? b : a));
+}
+
+/** Sends a worn robot from a base without benches to one that has them. */
+export function sendRepair(sim: Sim, r: Robot): boolean {
+  const to = sim.bases().filter((b) => b.benches && b.id !== r.at).sort((a, b) => Math.hypot(a.x - r.x, a.y - r.y) - Math.hypot(b.x - r.x, b.y - r.y))[0];
+  return !!to && giveJob(sim, r, { kind: 'move', dst: to.id, items: [], phase: 'toDst', due: 1e12, started: sim.min });
 }
 
 export function sendHome(sim: Sim, r: Robot): boolean {

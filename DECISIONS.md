@@ -48,3 +48,14 @@ Newest last. Each entry is a call made without asking, and why.
     joining, with nothing left to deliver.
 29. **Test time limits are generous on purpose.** The default 5 seconds failed the stage 3 deploy by 77 ms on GitHub's
     runner, with no assertion failing. The limits are now 60 seconds, and 240 for the two long games. No check changed.
+
+30. **A finished centre becomes a place** under the id its site had, so lanes, standing orders, track and saves treat it
+    like any other stop. What it stocks follows the places it has standing orders with, or a list the player picks.
+31. **Goods passing through a centre are not counted as delivered,** or a detour would inflate the score and the fleet
+    allowance.
+32. **A centre with charging bays is a base.** Robots wait, charge and get repaired there. New ones are only assembled
+    in cities. Modules can be added later and are paid for from the centre's own stock.
+33. **A bot-plays mode is added as stage 7,** asked for by the user mid-build. It comes last, after polish.
+34. **Finished routes are checked at their real slope.** Rounding off a route could leave a few steps just too steep, so
+    a lane looked open and no robot could use it. The smoothing now backs off where that happens, and any site that
+    robots cannot reach is reported with the reason.

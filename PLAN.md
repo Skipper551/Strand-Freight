@@ -20,6 +20,8 @@
 4. Timefall, wear, recovery, MULEs, BT zones, events.
 5. Distribution centres.
 6. Robot models, sound and polish.
+7. Bonus, asked for mid-build: a mode where a bot plays the network in the background while you watch. Start from the
+   `Builder` in `scripts/botlib.ts`, moved into `src/sim` so the game and the long tests share it. The player can take over.
 
 ## Checks
 - `npm test`: determinism, map feasibility over several seeds, economy bounds, save round trip.

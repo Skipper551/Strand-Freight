@@ -10,8 +10,11 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
 - Lanes are made by clicking waypoints and the game routes between them. The user asked for this in place of
   freehand drawing, so it overrides the brief.
 - Stage 3 (building from delivered materials, roads, bridges, trails, track, trains): done and playtested.
-- Stage 4 (timefall, wear, MULEs, BT areas, events): built, tested, checked in a browser. Playtest under way.
-- Stage 5 (distribution centres), then stage 6 (robot models, sound, polish): next.
+- Stage 4 (timefall, wear, MULEs, BT areas, events): done and playtested.
+- Stage 5 (distribution centres): built and tested. The user found centres pointless with every settlement close to a
+  city, so the settlements are being spread into distant clusters. Then the stage 5 playtest.
+- Stage 6 (robot models, sound, polish): next.
+- Stage 7 (a bot plays the network while you watch), asked for by the user: last.
 - The look was moved closer to Death Stranding at the user's request (decision 16). Keep new things in that style.
 
 ## How to check things

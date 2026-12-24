@@ -1,6 +1,8 @@
 import { usage } from './economy';
 import { GOODS, type GoodId } from './goods';
-import { PLACE_DEFS } from './places';
+import { defOf } from './places';
+import { idleWhy, limits, MODS } from './centre';
+import { cutOff } from './dispatch';
 import { whereFrom } from './explain';
 import { eventText, eventTitle } from './events';
 import { railSide } from './rail';
@@ -22,7 +24,7 @@ export interface Alert {
 export const offLane = (sim: Sim, q: Struct) => !sim.graph().verts.get(q.id)?.edges.length && !railSide(sim, q);
 
 /** Notes on a standing order that mean it cannot run at all. */
-export const STALLED = /range|closed|cannot cross|No lane joins/;
+export const STALLED = /range|closed|cannot cross|No lane joins|not make it back|attery runs out/;
 
 /** Things worth the player's attention right now, worst first, each with a cause. */
 export function alerts(sim: Sim): Alert[] {
@@ -44,6 +46,8 @@ export function alerts(sim: Sim): Alert[] {
   }
   const cut = s.structs.filter((q) => q.state === 'supply' && offLane(sim, q));
   if (cut.length) out.push({ key: 'ol', tone: 'warn', text: cut.length === 1 ? `No lane reaches ${cut[0].name}` : `No lane reaches ${cut.length} sites`, fix: 'Lay a lane to it, or robots cannot bring materials', ref: cut[0].id });
+  const shut = s.structs.filter((q) => (q.state === 'supply' || q.fix) && !cut.includes(q) && !railSide(sim, q) && cutOff(sim, q));
+  if (shut.length) out.push({ key: 'co', tone: 'bad', text: shut.length === 1 ? `No robot can reach ${shut[0].name}` : `No robot can reach ${shut.length} sites, ${shut[0].name} among them`, fix: cutOff(sim, shut[0]), ref: shut[0].id });
   const down = s.structs.filter((q) => q.state === 'done' && q.cond <= 10 && q.kind !== 'rail' && q.kind !== 'road');
   for (const q of down.slice(0, 2)) out.push({ key: `dn${q.id}`, tone: 'bad', text: `${q.name} is out of action`, fix: 'Haul repair materials to it', ref: q.id });
   const held = s.structs.filter((q) => q.halted);
@@ -63,19 +67,21 @@ export function alerts(sim: Sim): Alert[] {
   for (const [w, q] of queues) {
     if (q.n < 3 || !w.startsWith('Waiting')) continue;
     const at = w.split(' at ')[1];
-    const what = w.includes('dock') ? 'a loading dock' : w.includes('charging') ? 'a charging bay' : 'a repair bench';
-    const fix = w.includes('dock')
-      ? 'Too many arrivals for its docks. Send fuller loads, or fewer robots'
-      : w.includes('charging')
-        ? 'Too many robots for its bays. A generator on the way in would take the strain'
-        : 'More worn robots than benches';
-    const ref = s.places.find((p) => p.name === at)?.id ?? s.structs.find((p) => p.name === at)?.id;
+    if (s.places.some((p) => p.name === at)) continue;
+    const dock = w.includes('dock');
+    const what = dock ? 'a turn to unload' : 'a turn to charge';
+    const fix = dock ? 'Two robots fit at a site at once. Send fuller loads' : 'A generator charges four at a time. Another one nearby would take the strain';
+    const ref = s.structs.find((p) => p.name === at)?.id;
     out.push({ key: `q${w}`, tone: 'warn', text: `${q.n} robots waiting for ${what} at ${at}`, fix, ref });
   }
 
   for (const p of s.places) {
     if (!p.joined) continue;
-    const d = PLACE_DEFS.find((q) => q.key === p.key)!;
+    const l = limits(sim, p)[0];
+    if (l && l.now >= 2) out.push({ key: `q${p.id}${l.mod}`, tone: 'warn', text: l.mod === 'store' ? `${p.name} is full` : `${MODS[l.mod].name}s hold up ${p.name}`, fix: `${l.text}. ${l.fix}`, ref: p.id });
+    else if (p.dc && idleWhy(sim, p)) out.push({ key: `dc${p.id}`, tone: 'info', text: `${p.name} has nothing to pass on`, fix: idleWhy(sim, p), ref: p.id });
+    if (p.dc) continue;
+    const d = defOf(p.key);
     const dry = (Object.keys(d.uses) as GoodId[]).filter((g) => (p.stock[g] ?? 0) < usage(p, g) * 0.12 && (p.fill[g] ?? 1) < 0.62);
     if (!dry.length) continue;
     const main = dry.find((g) => g === 'provisions' || g === 'medicine') ?? dry[0];

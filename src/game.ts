@@ -1,3 +1,4 @@
+import { FIRST, placeCentre } from './sim/centre';
 import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
 import { offLane } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
@@ -7,17 +8,17 @@ import { laneAccess, surveyLine, surveyLegs, type Survey } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
 import { resample } from './sim/lanes';
 import { isFree } from './sim/robots';
-import { batteryCap, payload, ROBOTS } from './sim/robotTypes';
+import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from './sim/robotTypes';
 import { robotCost, RouteField, smoothRoute, type Pt } from './sim/route';
 import { deserialize, serialize } from './sim/save';
 import { SITE_REACH } from './sim/graph';
 import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
-import type { Item, Robot, RobotType } from './sim/types';
+import type { Item, Robot, RobotType, Mods } from './sim/types';
 import { sfx } from './ui/audio';
 
-export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp'; id: string } | null;
-export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'shelter' | 'road' | 'bridge' | 'rail';
+export type Sel = { kind: 'place' | 'robot' | 'struct' | 'lane' | 'rail' | 'train' | 'camp' | 'bt'; id: string } | null;
+export type Tool = 'none' | 'draw' | 'edit' | 'generator' | 'shelter' | 'road' | 'bridge' | 'rail' | 'dc';
 export type Tab = 'orders' | 'fleet' | 'routine' | 'build' | 'log';
 
 export interface Draft {
@@ -227,10 +228,10 @@ class Game {
       const m = (w.pts.length >> 2) * 2;
       return { x: w.pts[m], y: w.pts[m + 1] };
     }
-    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? s.s.wild.camps.find((c) => c.id === id) ?? null;
+    return s.place(id) ?? s.struct(id) ?? s.robot(id) ?? s.train(id) ?? s.s.wild.camps.find((c) => c.id === id) ?? s.s.wild.bts.find((c) => c.id === id) ?? null;
   }
   kindOf(id: string): NonNullable<Sel>['kind'] {
-    return id[0] === 'p' ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : id[0] === 'm' ? 'camp' : 'struct';
+    return this.sim.place(id) ? 'place' : id[0] === 'r' ? 'robot' : id[0] === 'l' ? 'lane' : id[0] === 'w' ? 'rail' : id[0] === 't' ? 'train' : id[0] === 'm' ? 'camp' : id[0] === 'z' ? 'bt' : 'struct';
   }
 
   // Dispatching ---------------------------------------------------------------------------------
@@ -243,7 +244,7 @@ class Game {
     this.draft = { dst, src, good, qty: Math.max(1, Math.ceil(qty)), robot: null, order };
     this.sel = null;
     this.cancelTool();
-    this.draft.robot = this.bestRobot();
+    this.draft.robot = this.ableRobot() ?? this.bestRobot();
     this.fit();
     this.replan();
     this.frame();
@@ -262,6 +263,31 @@ class Game {
   }
   freeRobots(): Robot[] {
     return this.sim.s.robots.filter(isFree);
+  }
+  /** The closest robots of each type, tried on the whole trip, so the form opens on one that can do it. */
+  private ableRobot(): string | null {
+    const d = this.draft!;
+    const src = d.src && this.sim.node(d.src);
+    if (!src) return null;
+    const near = this.freeRobots().sort((a, b) => Math.hypot(a.x - src.x, a.y - src.y) - Math.hypot(b.x - src.x, b.y - src.y));
+    const own = near.some((r) => !r.group) ? near.filter((r) => !r.group) : near;
+    let best = '';
+    let top = 0;
+    for (const list of [own, near]) {
+      for (const t of ROBOT_TYPES)
+        for (const r of list.filter((q) => q.type === t).slice(0, 3)) {
+          d.robot = r.id;
+          const qty = d.qty;
+          this.fit();
+          const items = this.items();
+          const p = items.length ? planTrip(this.sim, r, src.id, d.dst, items) : null;
+          d.qty = qty;
+          const score = p?.ok ? kgOf(items) / (p.time + 30) : 0;
+          if (score > top) (top = score), (best = r.id);
+        }
+      if (best) break;
+    }
+    return best || null;
   }
   private bestRobot(): string | null {
     const d = this.draft!;
@@ -398,7 +424,7 @@ class Game {
     this.cancelTool();
     if (on) return;
     if (t === 'draw') return this.beginDraw();
-    if (t === 'rail' && this.sim.s.places.filter(isStation).length < 2) return this.say('Track runs between two bases. Connect a second city first');
+    if (t === 'rail' && this.sim.s.places.filter(isStation).length < 2) return this.say('Track runs between two bases. Connect a second city or build a distribution centre first');
     this.tool = t;
     this.poke();
   }
@@ -568,8 +594,30 @@ class Game {
     const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
     const kit = r ?? { type: this.laneType, spare: false, cover: false };
     const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
+    this.measureLoss();
     this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load };
     this.poke();
+  }
+  /** Kilometres of road a change to a lane would leave behind. */
+  leaves = 0;
+  private measureLoss() {
+    this.leaves = 0;
+    const s = this.stroke;
+    const l = this.tool === 'edit' ? this.sim.lane(this.editLane!) : null;
+    const end = s?.aim?.to ?? s?.ways[s.ways.length - 1];
+    if (!l || !s || !end || !this.finishing()) return;
+    const at = (p: { x: number; y: number }) => {
+      let b = 0;
+      let bd = 1e9;
+      for (let i = 0; i < l.pts.length / 2; i++) {
+        const d = Math.hypot(l.pts[2 * i] - p.x, l.pts[2 * i + 1] - p.y);
+        if (d < bd) (bd = d), (b = i);
+      }
+      return b;
+    };
+    const [a, b] = [at(s.from), at(end)].sort((p, q) => p - q);
+    const cell = this.sim.geo(l).cell;
+    for (let i = a; i < b; i++) if (this.sim.road[cell[i]] > 0) this.leaves += l.step / 10;
   }
   private finishLane() {
     const s = this.stroke!;
@@ -584,6 +632,7 @@ class Game {
       return this.say('Line marked out. Haul the materials to the depot at each end and the crews lay track outward', 'good');
     }
     const line = smoothRoute(sim, s.legs.flat(), this.cost());
+    this.leaves = 0;
     if (this.tool === 'edit') {
       const l = sim.lane(this.editLane!)!;
       const idx = (p: Snap) => {
@@ -624,6 +673,8 @@ class Game {
   // Building ------------------------------------------------------------------------------------
 
   /** Pulls a building spot onto a lane close by, so the site needs no lane of its own. */
+  /** Modules the next distribution centre will open with. */
+  mods: Mods = { ...FIRST };
   siteSpot(x: number, y: number): { x: number; y: number; lane: string | null } {
     const reach = Math.max(SITE_REACH, 16 / this.cam.z);
     let best = { x, y, lane: null as string | null };
@@ -706,6 +757,15 @@ class Game {
       this.cancelTool();
       this.sel = { kind: 'struct', id: b.id };
       return offLane(this.sim, b) ? this.say('Bridge site marked, but no lane reaches it. Lay one to the marked bank') : this.say('Bridge site marked. Haul the materials to the bank', 'good');
+    }
+    if (this.tool === 'dc') {
+      const at = this.siteSpot(x, y);
+      const s = placeCentre(this.sim, at.x, at.y, this.mods);
+      if (typeof s === 'string') return this.say(s, 'bad');
+      sfx('place');
+      this.cancelTool();
+      this.sel = { kind: 'struct', id: s.id };
+      return this.say(at.lane ? 'Centre marked out. Haul the materials to it' : 'Centre marked out, but no lane reaches it. Lay one to it first', at.lane ? 'good' : undefined);
     }
     if (this.tool !== 'generator' && this.tool !== 'shelter') return;
     const at = this.siteSpot(x, y);
