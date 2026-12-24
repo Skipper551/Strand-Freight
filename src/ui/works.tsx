@@ -242,7 +242,7 @@ export function SiteNeeds({ s }: { s: Struct }) {
   return (
     <>
       <h3>
-        Materials <span>{side ? 'its track crews bring them' : ''}</span>
+        Materials <span>{side ? 'track crews bring them, robots can help' : ''}</span>
       </h3>
       {keys.map((k) => {
         const got = s.got[k] ?? 0;

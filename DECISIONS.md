@@ -90,3 +90,23 @@ Newest last. Each entry is a call made without asking, and why.
     nothing. From then on places keep growing, with a ceiling that rises by a twentieth of their size a day.
 49. **Three robots get their orders each game minute,** where it was twelve every five. The longest pauses in a late
     game came from those moments. Late games now take about a third of the time they did in the slowest region.
+50. **The land is painted in slices and the rain on top of it,** after the user saw frames drop in timefall. Before, the
+    whole map and its rain were painted together eleven times a second, so rain stuttered and one frame in every 90
+    milliseconds was heavy. Now the land is renewed an eighth at a time and only the drops are drawn on every frame. In
+    software drawing the worst frames fell from 219 to 62 milliseconds.
+51. **A lane that ends on another forks into it with two curves,** and robots follow the curve. Lanes that cross at a wide
+    angle get rounded corners, and ones that brush past each other just cross. Road surfaces run into each other.
+52. **A site, generator or shelter belongs to the closest lane robots can reach.** It used to join every lane near it, so
+    a robot could step from one lane to another at a generator standing between them. Both lanes still charge there.
+53. **A robot that ran flat beside a charger charges.** Bringing the last parts of a generator could leave a robot
+    stranded right beside it, because only moving robots looked for a charger.
+54. **A robot sent to fetch something can take a load on the way out,** for the place it collects from or one close to its
+    way: at most a quarter and 15 minutes longer. The form offers it, off at first, and remembers the last choice.
+55. **A centre shares what it holds among everyone short of it,** unless a place has another way to get the good. Before,
+    the first place to ask emptied the shelf, and one settlement could wait for days beside a full centre.
+56. **A crew at a centre has a size the player sets,** starting from what its work needs. Taking the last robot away gives
+    its orders back to the groups they came from.
+57. **A full-grown place may pass its usual size once everyone has joined,** which decision 48 brought in. The long tests
+    now check that rising ceiling; they had the old fixed one.
+58. **Places win a click over vehicles standing on them.** A stranded robot there is reached through its alert.
+59. **The game waits while the menu or the help is open,** and keys do nothing behind them.

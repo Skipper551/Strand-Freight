@@ -21,6 +21,7 @@ export interface Section {
   stops: number[];
 }
 export interface Span {
+  lane?: string;
   pts: number[];
   step: number;
   a: number;
@@ -30,7 +31,7 @@ export interface Span {
 export const spansOf = (sim: Sim, legs: Leg[]): Span[] =>
   legs.map((l) => {
     const lane = sim.lane(l.lane)!;
-    return { pts: lane.pts, step: lane.step, a: l.a, b: l.b };
+    return { lane: l.lane, pts: lane.pts, step: lane.step, a: l.a, b: l.b };
   });
 
 /** Follows a way and notes height, battery and trouble at every point of it. */
@@ -50,6 +51,7 @@ export function sectionOf(sim: Sim, kit: Kit, spans: Span[], load: number, start
     const a = Math.round(sp.a);
     const b = Math.round(sp.b);
     const dir = b >= a ? 1 : -1;
+    const list = sp.lane ? sim.graph().stops.get(sp.lane) : undefined;
     for (let i = a; ; i += dir) {
       const x = sp.pts[2 * i];
       const y = sp.pts[2 * i + 1];
@@ -60,7 +62,9 @@ export function sectionOf(sim: Sim, kit: Kit, spans: Span[], load: number, start
         km += sp.step / 10;
         if (!why) left -= st.drain * sp.step;
       }
-      if (wait.length && wait[0].p && Math.hypot(wait[0].p.x - x, wait[0].p.y - y) < 1.4) {
+      // A generator can stand a little way off the lane, so what counts is where the lane has its stop.
+      const stop = wait.length > 0 && (list?.some((q) => q.v === wait[0].v && Math.abs(q.i - i) < 0.6) || (!!wait[0].p && Math.hypot(wait[0].p.x - x, wait[0].p.y - y) < 1.4));
+      if (stop) {
         const w = wait.shift()!;
         if (w.to > left) {
           left = w.to;

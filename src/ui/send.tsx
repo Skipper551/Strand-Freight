@@ -18,7 +18,7 @@ function Reasons({ s }: { s: Survey }) {
   return (
     <p class="reasons" title={s.reasons.map((r) => r.text).join('\n')}>
       {say.length ? say.map((r) => <span key={r.text.split(',')[0]} class={r.tone === 'bad' ? 'bad' : ''}>{r.text}</span>) : <span>Open ground all the way</span>}
-      {s.reasons.length > say.length && <span class="more">and {s.reasons.length - say.length} more</span>}
+      {s.reasons.length > say.length && <span class="more">{s.reasons.length - say.length} more</span>}
     </p>
   );
 }
@@ -64,6 +64,7 @@ function change(f: () => void) {
 /** Sending a load: what and how much, the way there, and who takes it. */
 export function SendTray() {
   const g = game;
+  g.keepUp();
   const d = g.draft!;
   const sim = g.sim;
   const src = g.sourcesFor(d.dst, d.good, d.qty);
@@ -82,6 +83,8 @@ export function SendTray() {
   const o = sim.s.orders.find((q) => q.id === d.order);
   const way = d.good ? Math.round(sim.due(d.dst, d.good)) : 0;
   const drawing = g.tool === 'draw';
+  const gone = !!d.good && !!d.src && sim.spare(d.src, d.good) < 1;
+  const why = gone ? `${sim.nameOf(d.src!)} has no ${low(d.good!)} to spare any more. Pick another place to collect from, or wait for more` : (pl?.why ?? '');
   return (
     <section class={`tray send ${drawing ? 'see' : ''}`}>
       <header>
@@ -162,15 +165,15 @@ export function SendTray() {
               <Reasons s={g.strokeInfo.survey} />
             </>
           )}
-          {!need && r && pl && !pl.toDst && (
+          {!need && r && pl && (gone || !pl.toDst) && (
             <div class="why bad">
               <p>
-                <b>It cannot get there.</b> {pl.why}.
+                <b>{gone ? 'Nothing left to collect.' : 'It cannot get there.'}</b> {why}.
               </p>
-              {/generator/.test(pl.why) && <button onClick={() => g.useTool('generator')}>Place a generator</button>}
+              {/generator|charger/.test(why) && <button onClick={() => g.useTool('generator')}>Place a generator</button>}
             </div>
           )}
-          {!need && r && pl?.toDst && (
+          {!need && r && !gone && pl?.toDst && (
             <>
               {g.planSection && <SectionView s={g.planSection} />}
               <Figs
@@ -181,7 +184,12 @@ export function SendTray() {
                   { v: pct(pl.fall), k: 'chance of a fall', bad: pl.fall > 0.15 },
                 ]}
               />
-              {pl.why ? <p class="reasons bad">{pl.why}.</p> : g.planSurvey && <Reasons s={g.planSurvey} />}
+              {pl.why ? (
+                <div class="why bad">
+                  <p>{pl.why}.</p>
+                  {/generator|charger/.test(pl.why) && <button onClick={() => g.useTool('generator')}>Place a generator</button>}
+                </div>
+              ) : g.planSurvey && <Reasons s={g.planSurvey} />}
             </>
           )}
           {!r && (
@@ -221,11 +229,24 @@ export function SendTray() {
                   <em>Call back</em>
                 </button>
               ))}
+          {r && !need && g.extras.length > 0 && (
+            <label class="from along">
+              Take along on the way there
+              <select value={g.carry()?.dst ?? ''} onChange={(e) => g.setAlong((e.target as HTMLSelectElement).value)}>
+                <option value="">Nothing</option>
+                {g.extras.map((a) => (
+                  <option key={a.dst} value={a.dst}>
+                    {short(sim.nameOf(a.dst))}: {a.items.map((i) => `${i.qty} ${low(i.good)}`).join(', ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {r && (
             <>
               {gain >= 0.5 && pl?.ok && to && (
                 <p class="dimt gain">
-                  Worth {Math.round(gain)} trust{!to.joined && `, ${Math.min(100, Math.floor(to.trust + gain))} of the ${defOf(to.key).joinAt} it joins at`}
+                  Worth {Math.round(gain)} trust{!to.joined && (to.trust + gain >= defOf(to.key).joinAt ? ', enough for it to join' : `. It joins at ${defOf(to.key).joinAt}, and this would make ${Math.floor(to.trust + gain)}`)}
                 </p>
               )}
               {need ? (
@@ -234,12 +255,12 @@ export function SendTray() {
                     Lay a lane <Key k="R" />
                   </button>
                 )
-              ) : pl && !pl.ok && pl.toDst ? (
+              ) : pl && !pl.ok && pl.toDst && !gone ? (
                 <button class="go big" onClick={() => g.send(true)}>
                   Send anyway
                 </button>
               ) : (
-                <button class="go big" disabled={!pl?.ok} onClick={() => g.send()}>
+                <button class="go big" disabled={!pl?.ok || gone} onClick={() => g.send()}>
                   Send <Key k="Enter" />
                 </button>
               )}

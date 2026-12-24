@@ -36,6 +36,8 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     const z = game.cam.z;
     const s = game.sim;
     let best: Sel = null;
+    // Vehicles pulling in must not hide the place they are at. A stranded one there is found from its alert.
+    for (const p of s.s.places) if (Math.hypot(p.x - m.x, p.y - m.y) < 13 / z) return { kind: 'place', id: p.id };
     let bd = 13 / z;
     for (const t of s.s.trains) if (Math.hypot(t.x - m.x, t.y - m.y) < 13 / z && !t.at) return { kind: 'train', id: t.id };
     for (const r of s.s.robots) {
@@ -176,6 +178,11 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) game.togglePause();
+      return;
+    }
+    // Behind the menu, the help or the closing card nothing else listens.
+    if (game.menu || game.help || game.finale) {
+      if (e.key === 'Escape' || (e.key.toLowerCase() === 'm' && game.menu)) game.back();
       return;
     }
     const n = '1234'.indexOf(e.key);

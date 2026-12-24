@@ -5,7 +5,7 @@ import { giveJob, isFree, sendHome, sendRepair, startRescue } from './robots';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS, type Kit } from './robotTypes';
 import { whyNoRoute } from './explain';
 import type { Sim } from './sim';
-import type { Group, Item, Robot } from './types';
+import type { Group, Item, Job, Robot, Standing } from './types';
 
 export const cautionName = (sim: Sim, r: { group?: string | null }) => (r.group ? sim.s.groups.find((q) => q.id === r.group)?.caution : null) ?? 'balanced';
 export function cautionOf(sim: Sim, r: { group?: string | null }) {
@@ -88,8 +88,40 @@ export function planTrip(sim: Sim, r: Robot, src: string, dst: string, items: It
   return res;
 }
 
-export function haul(sim: Sim, r: Robot, src: string, dst: string, items: Item[], due: number, so?: string): boolean {
-  const ok = giveJob(sim, r, { kind: 'haul', src, dst, items: items.map((i) => ({ ...i })), phase: 'toSrc', due, so, started: sim.min });
+/** A load for a robot to carry on its way out to fetch another. */
+export interface Along {
+  dst: string;
+  items: Item[];
+}
+/** What a robot could take along from where it stands: for the place it is going to, or for one that is hardly out of the way. */
+export function alongs(sim: Sim, r: Robot, src: string): Along[] {
+  if (!r.at || r.at === src || !sim.place(r.at)?.joined) return [];
+  const straight = tripTime(sim, r, r.at, src, 0);
+  if (!Number.isFinite(straight)) return [];
+  const out: { a: Along; s: number }[] = [];
+  for (const n of [...sim.s.places, ...sim.s.structs.filter((q) => q.state === 'supply')]) {
+    if (n.id === r.at) continue;
+    const more = n.id === src ? 0 : tripTime(sim, r, r.at, n.id, 1) + tripTime(sim, r, n.id, src, 0) - straight;
+    if (more > straight * 0.25 + 15) continue;
+    const p = pack(sim, r, r.at, n.id, null);
+    if (p.items.length) out.push({ a: { dst: n.id, items: p.items }, s: (n.id === src ? 1 : 0) + p.urgency });
+  }
+  return out.sort((a, b) => b.s - a.s).slice(0, 5).map((q) => q.a);
+}
+/** Plans the way out with something for `along`, and then the real load from there. */
+export function planBoth(sim: Sim, r: Robot, along: Along, src: string, dst: string, items: Item[]): TripPlan & { first: TripPlan } {
+  const first = planTrip(sim, r, r.at!, along.dst, along.items);
+  const then = planTrip(sim, { ...r, at: along.dst }, src, dst, items, first.toDst ? first.left : r.battery);
+  return {
+    ...then, first, ok: first.ok && then.ok, why: first.why || then.why, toDst: first.toDst && then.toDst, time: first.time + then.time,
+    fall: 1 - (1 - first.fall) * (1 - then.fall), mule: 1 - (1 - first.mule) * (1 - then.mule), stops: first.stops + then.stops,
+  };
+}
+
+export function haul(sim: Sim, r: Robot, src: string, dst: string, items: Item[], due: number, so?: string, along?: Along): boolean {
+  const copy = (list: Item[]) => list.map((i) => ({ ...i }));
+  const job: Job = { kind: 'haul', src, dst, items: copy(items), phase: 'toSrc', due, so, started: sim.min };
+  const ok = giveJob(sim, r, along ? { kind: 'haul', src: r.at!, dst: along.dst, items: copy(along.items), phase: 'toSrc', due: 1e12, started: sim.min, next: job } : job);
   if (ok) sim.recount();
   return ok;
 }
@@ -129,11 +161,11 @@ export function rankSources(sim: Sim, dst: string, g: GoodId | null, qty: number
   };
   const score = (p: { id: string; x: number; y: number }) => {
     const base = Math.min(...sim.bases().map((b) => leg(b, p)));
-    const have = g ? sim.spare(p.id, g) : GOOD_IDS.reduce((n, k) => n + Math.min(sim.spare(p.id, k), sim.want(dst, k)), 0);
+    const have = g ? sim.spare(p.id, g) : GOOD_IDS.reduce((n, k) => n + Math.min(sim.give(p.id, dst, k), sim.want(dst, k, p.id)), 0);
     return (base + leg(p, d)) * (1 + 1.5 * Math.max(0, 1 - have / Math.max(1, qty)));
   };
   return sim.s.places
-    .filter((p) => p.id !== dst && p.joined && (g ? sim.spare(p.id, g) >= 1 : GOOD_IDS.some((k) => sim.spare(p.id, k) >= 1 && sim.want(dst, k) >= 1)))
+    .filter((p) => p.id !== dst && p.joined && (g ? sim.spare(p.id, g) >= 1 : GOOD_IDS.some((k) => sim.give(p.id, dst, k) >= 1 && sim.want(dst, k, p.id) >= 1)))
     .map((p) => ({ id: p.id, s: score(p) }))
     .sort((a, b) => a.s - b.s)
     .map((p) => p.id);
@@ -207,6 +239,22 @@ export function autoDispatch(sim: Sim) {
   }
 }
 
+/** Why a standing order has nothing to carry: what its ends lack most, and why the other end does not give it. */
+function nothing(sim: Sim, o: Standing): string {
+  let top = 0.35;
+  let out = 'Both ends are well stocked';
+  for (const [a, b] of o.both ? [[o.a, o.b], [o.b, o.a]] : [[o.a, o.b]])
+    for (const g of o.good ? [o.good] : GOOD_IDS) {
+      const need = sim.want(b, g, a) >= 1 ? shortage(sim, b, g, a) : 0;
+      if (need <= top) continue;
+      top = need;
+      const have = Math.floor(sim.place(a)?.stock[g] ?? 0);
+      const good = GOODS[g].name.toLowerCase();
+      out = `${sim.nameOf(b)} is short of ${good}. ${have < 1 ? `${sim.nameOf(a)} has none` : sim.spare(a, g) < 1 ? `${sim.nameOf(a)} needs what it has` : `${sim.nameOf(a)} has only ${have}, for everyone it supplies`}`;
+    }
+  return out;
+}
+
 /** Gives a free robot the most worthwhile thing to do. False when there was nothing at all. */
 function assign(sim: Sim, r: Robot, g: Group): boolean {
   const s = sim.s;
@@ -264,7 +312,7 @@ function assign(sim: Sim, r: Robot, g: Group): boolean {
         ? whyNoRoute(sim, r, o.a, o.b)
         : res.includes('small')
           ? 'Waiting for a load worth sending'
-          : 'Both ends are stocked, or the source has nothing to spare';
+          : nothing(sim, o);
   }
   if (g.build)
     for (const st of openSites(sim)) {

@@ -4,8 +4,8 @@ import { GOOD_IDS, GOODS, type GoodId, type Stock } from './goods';
 import { defOf } from './places';
 import type { Sim } from './sim';
 import { Ground, inMap, W } from './terrain';
-import type { Group, Mods, Place, Struct } from './types';
-import { addGroup, setGroup } from './commands';
+import type { Group, Item, Mods, Place, Struct } from './types';
+import { addGroup, removeGroup, setGroup } from './commands';
 
 export type Mod = keyof Mods;
 export const MODS: Record<Mod, { name: string; many: string; blurb: string; cost: Stock; min: number; max: number }> = {
@@ -66,7 +66,7 @@ export const total = (s: Stock) => GOOD_IDS.reduce((n, g) => n + (s[g] ?? 0), 0)
 export const capacity = (p: Place) => p.dc!.store * STORE_BLOCK;
 
 /** Places joined to this one by a standing order or by track. */
-function partners(sim: Sim, id: string): string[] {
+export function partners(sim: Sim, id: string): string[] {
   let out = sim.linkCache.get(id);
   if (out) return out;
   out = [];
@@ -125,6 +125,24 @@ function lean(sim: Sim, q: Place, g: GoodId): number {
   return 1;
 }
 
+/** Whether a good can reach a place from someone who makes it without passing through a given centre. */
+export function otherWay(sim: Sim, p: Place, g: GoodId, not: string): boolean {
+  const key = `?${p.id}|${g}|${not}`;
+  const had = sim.steady.get(key);
+  if (had !== undefined) return had > 0;
+  const list = [p.id];
+  let found = false;
+  for (let k = 0; k < list.length && !found; k++)
+    for (const id of partners(sim, list[k])) {
+      const q = id === not || list.includes(id) ? undefined : sim.place(id);
+      if (!q?.joined && !q?.dc) continue;
+      if (!q.dc && (defOf(q.key).makes[g] ?? 0) > (defOf(q.key).uses[g] ?? 0)) found = true;
+      list.push(id);
+    }
+  sim.steady.set(key, found ? 1 : 0);
+  return found;
+}
+
 /** Crates a day that places beyond a centre need brought in, leaving out the one asking. */
 export function through(sim: Sim, p: Place, g: GoodId, not: string): number {
   const key = `${p.id}|${g}|${not}`;
@@ -176,6 +194,29 @@ const MOST = 0.35;
 
 export const worksNeed = (p: Place, g: GoodId) => (p.dc?.works ? Math.max(0, (p.dc.works.need[g] ?? 0) - (p.dc.works.got[g] ?? 0)) : 0);
 
+/** Crates of a good it is filling up to right now, with what others are waiting for counted in. */
+export const aimOf = (sim: Sim, p: Place, g: GoodId) => {
+  const own = shareOf(sim, p, g);
+  return own ? Math.floor(Math.max(own, Math.min(own + pull(sim, p, g, ''), capacity(p) * MOST))) : 0;
+};
+/** Notes a load leaving a centre for a settlement: how far it is from here, and from the closest place that makes it. */
+export function noteTrip(sim: Sim, p: Place, dst: string, items: Item[]) {
+  if (!p.dc || !items.length) return;
+  const g = items.reduce((a, b) => (b.qty > a.qty ? b : a)).good;
+  const n = items.reduce((k, i) => k + i.qty, 0);
+  p.dc.sent = (p.dc.sent ?? 0) + n;
+  if (sim.place(dst)?.kind !== 'settlement') return;
+  const to = sim.place(dst)!;
+  const km = (q: Place) => Math.hypot(q.x - to.x, q.y - to.y) / 10;
+  const far = Math.min(...sim.s.places.filter((q) => q.joined && !q.dc && q !== to && (defOf(q.key).makes[g] ?? 0) > (defOf(q.key).uses[g] ?? 0)).map(km), 1e9);
+  if (far >= 1e9) return;
+  const u = (p.dc.use ??= { crates: 0, near: 0, far: 0 });
+  // Older loads fade, so the figure follows what the centre does now.
+  if (u.crates > 600) (u.near *= 0.5), (u.far *= 0.5), (u.crates *= 0.5);
+  u.crates += n;
+  u.near += km(p) * n;
+  u.far += far * n;
+}
 /** Crates of a good a centre would like, room or no room: its own shelf, and what others are waiting for. */
 function wish(sim: Sim, p: Place, g: GoodId, from: string): number {
   const own = shareOf(sim, p, g);
@@ -272,7 +313,7 @@ export function removeCentre(sim: Sim, id: string): string {
   return '';
 }
 
-export interface Limit { mod: Mod; text: string; fix: string; now: number }
+export interface Limit { mod: Mod; text: string; fix: string; now: number; /** nothing more of it can be added */ full?: boolean }
 /** What is holding a base back, worst first, with numbers from the last half day. */
 export function limits(sim: Sim, p: Place): Limit[] {
   const out: Limit[] = [];
@@ -304,11 +345,21 @@ export function limits(sim: Sim, p: Place): Limit[] {
       });
     } else if (have > cap * 0.5) {
       const n = crowded(sim, p);
-      if (n > cap * 0.25) out.push({ mod: 'store', now: 1, text: `Storage is too small for what passes through. Room for ${cap} crates, and ${Math.floor(n)} more are wanted than fit`, fix: `Add ${Math.min(MODS.store.max - p.dc.store, Math.ceil(n / STORE_BLOCK)) || 'no'} more storage blocks, or open a second centre` });
+      if (n > cap * 0.25) out.push({ mod: 'store', now: 1, text: `Storage is too small for what passes through. Its shelves take ${cap} crates, and its places are waiting for ${Math.floor(n)} more than that`, fix: `Add ${many(Math.min(MODS.store.max, Math.ceil(n / STORE_BLOCK)), 'storage block')}, or open a second centre` });
     }
   }
+  // A centre can only grow so far. After that the advice has to be something else.
+  if (p.dc)
+    for (const l of out) {
+      const left = MODS[l.mod].max - (l.mod === 'store' ? p.dc.store : p[l.mod]) - (p.dc.works?.mods[l.mod] ?? 0);
+      if (left > 0) continue;
+      l.full = true;
+      const on = p.dc.works?.mods[l.mod];
+      l.fix = on ? `${many(on, MODS[l.mod].name.toLowerCase(), MODS[l.mod].many)} on order, and that is as many as one centre can run` : `It has as many ${MODS[l.mod].many} as one centre can run. Open a second centre near the places it serves, and share them out`;
+    }
   return out.sort((a, b) => b.now - a.now);
 }
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 /** The group that waits at a centre, if there is one. */
 export const crewOf = (sim: Sim, p: Place) => sim.s.groups.find((q) => q.home === p.id) ?? null;
 
@@ -316,10 +367,10 @@ export const crewOf = (sim: Sim, p: Place) => sim.s.groups.find((q) => q.home ==
  * Bases a crew at a centre: a group that waits there and takes over the orders between it and the places close by.
  * It takes a share of the robots that did that work until now, idle ones first.
  */
-export function baseCrew(sim: Sim, p: Place): Group {
+export function baseCrew(sim: Sim, p: Place, size?: number): Group {
   const q = crewOf(sim, p) ?? addGroup(sim, p.name);
   q.home = p.id;
-  const mine = sim.s.standing.filter((o) => (o.a === p.id || o.b === p.id) && sim.place(o.a === p.id ? o.b : o.a)?.kind === 'settlement');
+  const mine = nearWork(sim, p);
   const from = new Set(mine.map((o) => o.group));
   for (const o of mine) o.group = q.id;
   from.delete(q.id);
@@ -332,12 +383,39 @@ export function baseCrew(sim: Sim, p: Place): Group {
     setGroup(sim, all.slice(0, Math.min(n, Math.max(1, all.length - 1))).map((r) => r.id), q.id);
   }
   sim.links();
+  if (size !== undefined) sizeCrew(sim, p, size);
   return q;
+}
+/** Orders between a centre and the settlements it deals with directly. */
+const nearWork = (sim: Sim, p: Place) => sim.s.standing.filter((o) => (o.a === p.id || o.b === p.id) && sim.place(o.a === p.id ? o.b : o.a)?.kind === 'settlement');
+/** Robots worth basing at a centre to begin with: one for each place close by and a couple more, never a big part of the fleet. */
+export const fairCrew = (sim: Sim, p: Place) => Math.max(1, Math.min(nearWork(sim, p).length + 2, Math.ceil(sim.s.robots.length * 0.2)));
+/** The group the others are drawn from and sent back to. */
+const pool = (sim: Sim, not: string) => {
+  const n = (id: string) => sim.s.robots.filter((r) => r.group === id).length;
+  return sim.s.groups.filter((g) => g.id !== not && !sim.place(g.home)?.dc).sort((a, b) => n(b.id) - n(a.id))[0];
+};
+/** Moves robots into a centre's crew or back out of it. At nought the crew is dropped and its orders go back too. */
+export function sizeCrew(sim: Sim, p: Place, size: number) {
+  const q = crewOf(sim, p);
+  if (!q) return;
+  const from = pool(sim, q.id);
+  const near = (r: { x: number; y: number }) => Math.hypot(r.x - p.x, r.y - p.y);
+  const mine = sim.s.robots.filter((r) => r.group === q.id).sort((a, b) => +!!a.job - +!!b.job || near(b) - near(a));
+  if (size < mine.length) setGroup(sim, mine.slice(0, mine.length - size).map((r) => r.id), from?.id ?? null);
+  else {
+    const rest = sim.s.robots.filter((r) => r.group === (from?.id ?? null)).sort((a, b) => +!!a.job - +!!b.job || near(a) - near(b));
+    setGroup(sim, rest.slice(0, size - mine.length).map((r) => r.id), q.id);
+  }
+  if (size > 0 || !from) return;
+  for (const o of sim.s.standing) if (o.group === q.id) o.group = from.id;
+  removeGroup(sim, q.id);
+  sim.links();
 }
 /** Why robots waste time on the way to a centre's work, or an empty string. */
 export function farCrew(sim: Sim, p: Place): string {
   if (!p.dc || !p.bays || crewOf(sim, p)) return '';
-  const near = sim.s.standing.filter((o) => (o.a === p.id || o.b === p.id) && sim.place(o.a === p.id ? o.b : o.a)?.kind === 'settlement');
+  const near = nearWork(sim, p);
   return near.length ? `No crew is based here, so robots cross the map to work its ${near.length === 1 ? 'order' : `${near.length} orders`}` : '';
 }
 

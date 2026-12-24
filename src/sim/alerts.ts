@@ -137,12 +137,18 @@ export function alerts(sim: Sim): Alert[] {
     out.push({
       key: `dry${p.id}`, tone: main === 'provisions' || main === 'medicine' ? 'bad' : 'warn',
       text: `${p.name} is out of ${GOODS[main].name.toLowerCase()}`,
-      fix: `${way ? `${Math.round(way)} crates on the way` : src ? 'Nothing is on the way' : whereFrom(sim, main)}${dry.length > 1 ? `. Also out of ${dry.filter((g) => g !== main).map((g) => GOODS[g].name.toLowerCase()).join(', ')}` : ''}`,
+      fix: `${way ? `${Math.round(way)} crate${Math.round(way) === 1 ? '' : 's'} on the way` : src ? 'Nothing is on the way' : whereFrom(sim, main)}${dry.length > 1 ? `. Also out of ${dry.filter((g) => g !== main).map((g) => GOODS[g].name.toLowerCase()).join(', ')}` : ''}`,
       tag: way ? `${Math.round(way)} coming` : dry.length > 1 ? `and ${dry.length - 1} more` : '',
       ref: p.id, act: src && !way ? { label: 'Send some', do: 'send', id: p.id, good: main } : { label: `See ${GOODS[main].name.toLowerCase()}`, do: 'good', good: main },
     });
   }
 
+  // Orders nobody can work, because their group has no robots.
+  for (const q of s.groups) {
+    const list = s.standing.filter((o) => o.group === q.id && !o.paused);
+    if (list.length && !s.robots.some((r) => r.group === q.id))
+      out.push({ key: `nc${q.id}`, tone: 'warn', text: `${q.name} has no robots`, fix: `So its ${list.length === 1 ? 'standing order does' : `${list.length} standing orders do`} not run. Move some robots to it in the fleet`, act: { label: 'See the fleet', do: 'fleet' } });
+  }
   for (const o of s.standing) {
     if (o.paused || !STALLED.test(o.note)) continue;
     out.push({ key: `so${o.id}`, tone: 'warn', text: `${sim.nameOf(o.a)} to ${sim.nameOf(o.b)} is stalled`, fix: o.note, ref: o.b, act: { label: 'See standing orders', do: 'routine', id: o.id } });

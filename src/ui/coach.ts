@@ -40,7 +40,7 @@ export function coach(): { text: string; tone?: 'goal' } | null {
     if (s.robots.some((r) => r.job)) return { text: 'On its way. Speed up time with 1 to 4, pause with Space' };
     return { text: 'Tallow Farm is running short. Click the order above it on the map' };
   }
-  if (g.draft) return null;
+  if (g.draft) return g.plan && !g.plan.ok && /charger|generator/.test(g.plan.why) ? { text: 'Too far for one battery. Press G and put a generator beside the lane, about half way' } : null;
   const joined = s.places.filter((p) => p.joined && !p.dc).length;
   const next = PLACE_DEFS.map((d) => s.places.find((p) => p.key === d.key)!).find((p) => !p.joined);
   if (!next) return s.rails.length ? null : { text: 'Everyone is on the network. Track between bases is under Build', tone: 'goal' };

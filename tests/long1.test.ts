@@ -11,6 +11,9 @@ describe('long games', () => {
       expect(r.joined, JSON.stringify(r)).toBeGreaterThanOrEqual(5);
       expect(r.robots).toBeGreaterThan(8);
       expect(r.robots).toBeLessThanOrEqual(140);
-      for (const p of sim.s.places) expect(p.size).toBeLessThanOrEqual(7.5);
+      // Once every place has joined they grow past their usual ceiling: half as much again at once, and a twentieth a day.
+      const all = sim.s.milestones.all;
+      const more = all ? 1.5 + (0.05 * (sim.min - all)) / 1440 : 1;
+      for (const p of sim.s.places) expect(p.size, p.name).toBeLessThanOrEqual((p.kind === 'city' ? 5 : 4) * more + 1e-9);
     }, 240000);
 });

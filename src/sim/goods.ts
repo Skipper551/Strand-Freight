@@ -41,6 +41,8 @@ export const GOODS: Record<GoodId, Good> = {
   resins: g('resins', 'Resins', 'RSN', 12, 0.1, 0.4, '#c79bff'),
   crystals: g('crystals', 'Chiral crystals', 'CHR', 8, 0.6, 0, '#5ff0e0'),
 };
+/** An amount in words. A single crate would read oddly with goods that are named in the plural. */
+export const amount = (n: number, g: GoodId) => (n === 1 && GOODS[g].many ? `1 crate of ${GOODS[g].name.toLowerCase()}` : `${n} ${GOODS[g].name.toLowerCase()}`);
 export const GOOD_IDS = Object.keys(GOODS) as GoodId[];
 export type Stock = Partial<Record<GoodId, number>>;
 export const kgOf = (items: { good: GoodId; qty: number }[]) => items.reduce((s, i) => s + GOODS[i.good].kg * i.qty, 0);

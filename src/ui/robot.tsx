@@ -81,6 +81,14 @@ export function RobotPanel({ r }: { r: Robot }) {
           ...(kg ? [{ v: `${Math.round(r.quality * 100)}%`, k: 'cargo intact', bad: r.quality < 0.75 }] : [{ v: `${Math.round(payload(r))}`, k: 'kg it can carry' }]),
         ]}
       />
+      {r.job?.next && (
+        <p class="mix">
+          <span class="dimt">Then from {sim.nameOf(r.job.next.src!)} to {sim.nameOf(r.job.next.dst)}</span>
+          {r.job.next.items.map((c) => (
+            <Chip key={c.good} g={c.good} q={c.qty} />
+          ))}
+        </p>
+      )}
       {r.state === 'stranded' && !r.rescuer ? (
         <div class="why bad">
           <p>

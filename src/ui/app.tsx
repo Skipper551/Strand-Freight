@@ -130,13 +130,13 @@ function Top() {
         {stocks().map(({ g: k, days, used }) => (
           <button
             key={k}
-            class={`gd ${used && days < 1 ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
+            class={`gd ${used ? '' : 'idle'} ${used && days < 1 ? 'low' : ''} ${g.sel?.kind === 'good' && g.sel.id === k ? 'on' : ''}`}
             title={used ? `${GOODS[k].name}: ${days.toFixed(1)} days in stock where it is used` : `${GOODS[k].name}: nobody connected needs it yet`}
             aria-label={GOODS[k].name}
             onClick={() => g.select(g.sel?.id === k ? null : { kind: 'good', id: k })}
           >
             <Good g={k} />
-            <b>{used ? (days > 9 ? '9+' : days.toFixed(1)) : '-'}</b>
+            <b>{used ? (days > 9 ? '9+' : days.toFixed(1)) : ''}</b>
             <i>
               <u style={{ width: `${used ? Math.min(1, days / 4) * 100 : 0}%` }} />
             </i>
@@ -354,7 +354,7 @@ const HELP: [string, string][] = [
   ['Standing orders', 'Once a settlement joins, put robots in a group and give the group standing orders. It hauls whatever the two ends need from each other.'],
   ['Trust', 'Deliver what a place asks for and it comes to trust you. With enough trust it joins the chiral network, and you can collect goods there.'],
   ['Shortages', 'The figures along the top are days in stock. Click one to see who makes it, who runs out first, and what would help.'],
-  ['Power', 'Robots charge at bases, and at generators you build beside lanes. A robot will not set off if it could not reach a charger afterwards.'],
+  ['Power', 'Robots charge at bases, and at generators you build beside lanes. The form warns you when a robot could not reach a charger afterwards. Sent anyway it can end up stranded, until help or a generator gets to it.'],
   ['Building', 'Roads, bridges and track are built from goods your robots haul to each site. Trains need track from base to base with generators beside it.'],
   ['Centres', 'A distribution centre holds goods close to the places that need them. Build one on a lane, then use Connect places on it.'],
   ['Timefall', 'It ages cargo, robots and everything you build. The line at the bottom right shows the next 20 hours, and it is exact.'],

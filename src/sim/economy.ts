@@ -1,4 +1,4 @@
-import { GOODS, type GoodId, type Stock } from './goods';
+import { amount, type GoodId, type Stock } from './goods';
 import { centreTick, stow } from './centre';
 import { defOf, type PlaceDef } from './places';
 import { assemble } from './commands';
@@ -207,7 +207,7 @@ export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, ca
     if (quality < 0.75) p.trust = Math.max(5, p.trust - 5 * (0.75 - quality) * Math.min(1.5, it.qty / ref));
   }
   s.orders = s.orders.filter((o) => o.done < o.qty);
-  const what = items.map((i) => `${i.qty} ${GOODS[i.good].name.toLowerCase()}`).join(', ');
+  const what = items.map((i) => amount(i.qty, i.good)).join(', ');
   const q = quality < 0.95 ? ` at ${Math.round(quality * 100)}%` : '';
   if (filled || !p.joined || quality < 0.75) {
     sim.log(quality < 0.75 ? 'warn' : 'good', `${p.name} received ${what}${q}${late ? ', late' : ''}`, { ref: p.id });

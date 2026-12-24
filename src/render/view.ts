@@ -8,7 +8,7 @@ import { batteryCap } from '../sim/robotTypes';
 import { H, N, W } from '../sim/terrain';
 import { defOf } from '../sim/places';
 import { btAt, campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
-import type { Lane, Order, Place, RailLine, Robot, Struct } from '../sim/types';
+import type { Lane, Leg, Order, Place, RailLine, Robot, Struct } from '../sim/types';
 import { GOOD_PATHS } from '../ui/icons';
 import { TerrainGL } from './terrainGL';
 
@@ -17,6 +17,22 @@ export const C = {
   net: '#f0ab4e', netDim: 'rgba(240,171,78,', ink: '#0a0e10', text: '#e6eae8', dim: '#a3b0b4',
   bad: '#f07a66', badDim: 'rgba(240,122,102,', cool: '#a8d2e3', coolDim: 'rgba(168,210,227,', hair: 'rgba(196,212,216,',
 };
+/** Cells of lane that give way to a curve on either side of a junction. */
+const TURN = 1.3;
+const roadWidth = (z: number) => Math.max(2.4, Math.min(12, z * 0.55));
+/** A spot along a line of points, between two of them if need be. */
+const spot = (pts: number[], t: number): [number, number] => {
+  const n = pts.length / 2;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(t)));
+  const j = Math.min(n - 1, i + 1);
+  const f = Math.min(1, Math.max(0, t - i));
+  return [pts[2 * i] + (pts[2 * j] - pts[2 * i]) * f, pts[2 * i + 1] + (pts[2 * j + 1] - pts[2 * i + 1]) * f];
+};
+/** How far back from a junction a turn starts, and how far past it the turn ends, in points of each lane. */
+const turnOf = (p: { a: number; b: number }, ps: number, q: { a: number; b: number }, qs: number): [number, number] => [
+  Math.min(TURN / ps, Math.abs(p.b - p.a) / 2),
+  Math.min(TURN / qs, Math.abs(q.b - q.a) / 2),
+];
 const ICON = new Map<GoodId, Path2D>();
 const icon = (g: GoodId) => {
   let p = ICON.get(g);
@@ -37,11 +53,11 @@ export class View {
   private seenSim: unknown = null;
   private lastDyn = 0;
   private seenSky = '';
-  rainPx = new Float32Array(N);
   btPx = new Float32Array(N);
   private rainG = new Float32Array(GW * GH);
   private powerFade = 0;
-  private lastTerrain = 0;
+  private lastSky = 0;
+  private seenAhead = false;
   private lastCam = '';
   time = 0;
 
@@ -79,6 +95,16 @@ export class View {
     game.follow = '';
     this.clamp();
   }
+  /** Whether any rain falls in the part of the map on screen. */
+  private raining() {
+    const { x, y, z } = game.cam;
+    const [w, h] = [this.w / z / 2, this.h / z / 2];
+    const x1 = Math.min(GW - 1, Math.ceil((x + w) / GRID));
+    const y1 = Math.min(GH - 1, Math.ceil((y + h) / GRID));
+    for (let j = Math.max(0, Math.floor((y - h) / GRID)); j <= y1; j++)
+      for (let i = Math.max(0, Math.floor((x - w) / GRID)); i <= x1; i++) if (this.rainG[j * GW + i] > 0.08) return true;
+    return false;
+  }
   clamp() {
     const c = game.cam;
     c.x = Math.min(W, Math.max(0, c.x));
@@ -111,26 +137,28 @@ export class View {
       g.cam.y = 130 + Math.cos(now / 52000) * 40;
     }
     const sky = `${sim.weatherVersion},${g.forecast}`;
-    if ((this.seenTrail !== sim.trailVersion || this.seenVer !== sim.version || this.seenSky !== sky) && now - this.lastDyn > 450) {
-      this.layers(sim);
-      this.gl.setDynamic(sim.trail, this.rainPx, this.btPx);
+    if (this.seenSky !== sky && now - this.lastSky > 120) {
+      rainGrid(sim.s.wild.fronts, sim.min + g.forecast * 60, this.rainG);
+      this.gl.setRain(this.rainG);
       this.seenSky = sky;
+      this.lastSky = now;
+    }
+    if ((this.seenTrail !== sim.trailVersion || this.seenVer !== sim.version || this.seenAhead !== !!g.forecast) && now - this.lastDyn > 600) {
+      this.hazards(sim);
+      this.gl.setDynamic(sim.trail, this.btPx);
+      this.seenAhead = !!g.forecast;
       this.seenTrail = sim.trailVersion;
       this.seenVer = sim.version;
       this.lastDyn = now;
-      this.lastCam = '';
     }
     const showPower = g.lens === 'power' || g.tool === 'generator' || g.tool === 'draw' || g.tool === 'rail';
     const pf = this.powerFade + ((showPower ? 1 : 0) - this.powerFade) * Math.min(1, dt * 7);
     this.powerFade = Math.abs(pf - (showPower ? 1 : 0)) < 0.01 ? (showPower ? 1 : 0) : pf;
     const intro = g.introAt ? Math.min(1, (now - g.introAt) / 2600) : 1;
-    // The land only needs redrawing when the view moves, or a few times a second for its slow motion.
+    // The land is only drawn whole when the view moves. Otherwise it is renewed a strip at a time for its slow motion.
     const cam = `${g.cam.x.toFixed(3)},${g.cam.y.toFixed(3)},${g.cam.z.toFixed(4)}`;
-    if (cam !== this.lastCam || intro < 1 || now - this.lastTerrain > 90) {
-      this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro);
-      this.lastCam = cam;
-      this.lastTerrain = now;
-    }
+    this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro, this.dpr, cam !== this.lastCam || intro < 1, now, this.raining());
+    this.lastCam = cam;
     const x = this.x;
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     x.clearRect(0, 0, this.w, this.h);
@@ -143,6 +171,7 @@ export class View {
     if (g.lens === 'rain' || g.forecast) this.fronts();
     if (this.powerFade > 0) this.power();
     for (const l of sim.s.rails) this.rail(l);
+    this.roads();
     for (const s of sim.s.structs) if (s.pts) this.works(s);
     for (const l of sim.s.lanes) this.lane(l);
     this.paving();
@@ -218,25 +247,14 @@ export class View {
     c.restore();
   }
 
-  /** Spreads weather and BT areas over the map for the shader. */
-  layers(sim: typeof game.sim) {
-    const R = this.rainPx;
-    const g = this.rainG;
-    rainGrid(sim.s.wild.fronts, sim.min + game.forecast * 60, g);
-    if (g.some((v) => v > 0)) {
-      for (let y = 0; y < H; y++) {
-        const fy = Math.min(GH - 1.001, Math.max(0, (y + 0.5) / GRID - 0.5));
-        const j = Math.floor(fy);
-        const ky = fy - j;
-        for (let x = 0; x < W; x++) {
-          const fx = Math.min(GW - 1.001, Math.max(0, (x + 0.5) / GRID - 0.5));
-          const i = Math.floor(fx);
-          const kx = fx - i;
-          const o = j * GW + i;
-          R[y * W + x] = (g[o] * (1 - kx) + g[o + 1] * kx) * (1 - ky) + (g[o + GW] * (1 - kx) + g[o + GW + 1] * kx) * ky;
-        }
-      }
-    } else R.fill(0);
+  /** Rain at a spot of the map as it is on show, 0 to 1. */
+  rainAt(x: number, y: number) {
+    const i = Math.min(GW - 1, Math.max(0, Math.floor(x / GRID)));
+    const j = Math.min(GH - 1, Math.max(0, Math.floor(y / GRID)));
+    return this.rainG[j * GW + i];
+  }
+  /** Spreads BT areas over the map for the shader. */
+  hazards(sim: typeof game.sim) {
     const B = this.btPx;
     B.fill(0);
     if (game.forecast) return;
@@ -381,9 +399,9 @@ export class View {
     x.setLineDash([]);
   }
 
-  path(pts: number[], a = 0, b = pts.length / 2 - 1) {
+  path(pts: number[], a = 0, b = pts.length / 2 - 1, on = false) {
     const x = this.x;
-    x.beginPath();
+    if (!on) x.beginPath();
     const n = pts.length / 2;
     const lo = Math.max(0, Math.min(a, b));
     const hi = Math.min(n - 1, Math.max(a, b));
@@ -393,10 +411,129 @@ export class View {
       const f = t - i;
       return [this.sx(pts[2 * i] + (pts[2 * j] - pts[2 * i]) * f), this.sy(pts[2 * i + 1] + (pts[2 * j + 1] - pts[2 * i + 1]) * f)];
     };
-    const step = game.cam.z < 3 ? 3 : 1;
-    x.moveTo(...at(lo));
-    for (let i = Math.floor(lo) + 1; i < hi; i += step) x.lineTo(this.sx(pts[2 * i]), this.sy(pts[2 * i + 1]));
+    if (!on) x.moveTo(...at(lo));
+    if (game.cam.z < 7) {
+      const step = game.cam.z < 3 ? 3 : 1;
+      for (let i = Math.floor(lo) + 1; i < hi; i += step) x.lineTo(this.sx(pts[2 * i]), this.sy(pts[2 * i + 1]));
+    } else
+      // Close up, each point pulls the line round instead of being a corner in it.
+      for (let i = Math.floor(lo) + 1; i < hi; i++) {
+        const [mx, my] = at(Math.min(hi, i + 0.5));
+        x.quadraticCurveTo(this.sx(pts[2 * i]), this.sy(pts[2 * i + 1]), mx, my);
+      }
     x.lineTo(...at(hi));
+  }
+
+  /** How lanes run into each other: how much of each end gives way to a curve, and the curves. */
+  private bends: { of: unknown; trim: Map<string, [number, number]>; arcs: { l: string; p: number[]; road: number }[] } = { of: null, trim: new Map(), arcs: [] };
+  private junctions() {
+    const sim = game.sim;
+    const g = sim.graph();
+    if (this.bends.of === g) return this.bends;
+    const b = (this.bends = { of: g, trim: new Map(), arcs: [] } as typeof this.bends);
+    interface Arm { l: string; x: number; y: number; ux: number; uy: number; cx: number; cy: number; end: 0 | 1 | -1; cut: number }
+    const at = new Map<string, Arm[]>();
+    for (const [id, list] of g.stops) {
+      const l = sim.lane(id)!;
+      const last = l.pts.length / 2 - 1;
+      for (const a of list) {
+        if (sim.place(a.v)) continue;
+        for (const dir of [-1, 1] as const) {
+          const room = dir < 0 ? a.i : last - a.i;
+          if (room * l.step < 0.8) continue;
+          const cut = Math.min(TURN / l.step, room / 2);
+          const [x, y] = spot(l.pts, a.i + dir * cut);
+          const [cx, cy] = [l.pts[2 * a.i], l.pts[2 * a.i + 1]];
+          const n = Math.hypot(x - cx, y - cy) || 1;
+          const end = (dir < 0 ? last - a.i : a.i) * l.step < 0.8 ? (dir < 0 ? 1 : 0) : -1;
+          if (!at.has(a.v)) at.set(a.v, []);
+          at.get(a.v)!.push({ l: id, x, y, ux: (x - cx) / n, uy: (y - cy) / n, cx, cy, end, cut });
+        }
+      }
+    }
+    const roads = sim.s.structs.filter((s) => s.kind === 'road' && s.state === 'done');
+    const paved = (x: number, y: number) =>
+      roads.reduce((best, s) => {
+        for (let i = 0; i < s.pts!.length; i += 2) if (Math.hypot(s.pts![i] - x, s.pts![i + 1] - y) < 1.5) return Math.max(best, s.cond);
+        return best;
+      }, 0);
+    for (const arms of at.values()) {
+      if (new Set(arms.map((a) => a.l)).size < 2) continue;
+      for (let i = 0; i < arms.length; i++)
+        for (let j = i + 1; j < arms.length; j++) {
+          const [p, q] = [arms[i], arms[j]];
+          const dot = p.ux * q.ux + p.uy * q.uy;
+          // Nobody turns back on themselves at a junction, and straight on needs no curve.
+          if (p.l === q.l || dot > 0.72) continue;
+          // Lanes that only brush past each other just cross. Curves there would be a tangle.
+          if (p.end < 0 && q.end < 0 && Math.abs(dot) > 0.6) continue;
+          const mid = p.end < 0 ? p : q;
+          b.arcs.push({ l: p.l, p: [p.x, p.y, mid.cx, mid.cy, q.x, q.y], road: Math.min(paved(p.x, p.y), paved(q.x, q.y)) });
+          for (const e of [p, q])
+            if (e.end >= 0) {
+              const t = b.trim.get(e.l) ?? [0, 0];
+              t[e.end as 0 | 1] = Math.max(t[e.end as 0 | 1], e.cut);
+              b.trim.set(e.l, t);
+            }
+        }
+    }
+    return b;
+  }
+  /** One line along a robot's way, taking junctions as curves. */
+  way(legs: { lane: string; a: number; b: number }[]) {
+    const x = this.x;
+    x.beginPath();
+    let on = false;
+    let from = 0;
+    legs.forEach((l, k) => {
+      const lane = game.sim.lane(l.lane);
+      if (!lane) return void (on = false);
+      const next = legs[k + 1] && legs[k + 1].lane !== l.lane && game.sim.lane(legs[k + 1].lane) ? legs[k + 1] : null;
+      const dir = Math.sign(l.b - l.a) || 1;
+      const cut = next ? turnOf(l, lane.step, next, game.sim.lane(next.lane)!.step) : null;
+      const a = l.a + dir * from;
+      const b = l.b - dir * (cut?.[0] ?? 0);
+      const n = Math.max(2, Math.ceil(Math.abs(b - a)));
+      for (let i = 0; i <= n; i++) {
+        const [mx, my] = spot(lane.pts, a + ((b - a) * i) / n);
+        if (on) x.lineTo(this.sx(mx), this.sy(my));
+        else x.moveTo(this.sx(mx), this.sy(my));
+        on = true;
+      }
+      from = cut?.[1] ?? 0;
+      if (cut && next) {
+        const [cx, cy] = spot(lane.pts, l.b);
+        const [ex, ey] = spot(game.sim.lane(next.lane)!.pts, next.a + (Math.sign(next.b - next.a) || 1) * cut[1]);
+        x.quadraticCurveTo(this.sx(cx), this.sy(cy), this.sx(ex), this.sy(ey));
+      }
+    });
+  }
+  /** Where a robot is drawn while it rounds a junction, as a shift from where it is on the lanes. */
+  private lean(r: Robot): [number, number] {
+    const l = r.legs[0];
+    const lane = l && r.state === 'move' && !r.at ? game.sim.lane(l.lane) : null;
+    if (!lane) return [0, 0];
+    const turn = (p: Leg, q: Leg, u0: (cut: [number, number]) => number): [number, number] => {
+      const [pl, ql] = [game.sim.lane(p.lane), game.sim.lane(q.lane)];
+      if (!pl || !ql || p.lane === q.lane) return [0, 0];
+      const cut = turnOf(p, pl.step, q, ql.step);
+      const u = u0(cut);
+      if (!(u > 0 && u < 1)) return [0, 0];
+      const [ax, ay] = spot(pl.pts, p.b - (Math.sign(p.b - p.a) || 1) * cut[0]);
+      const [cx, cy] = spot(pl.pts, p.b);
+      const [bx, by] = spot(ql.pts, q.a + (Math.sign(q.b - q.a) || 1) * cut[1]);
+      const v = 1 - u;
+      const curve = (a: number, c: number, b: number) => v * v * a + 2 * v * u * c + u * u * b;
+      const straight = (a: number, c: number, b: number) => (u < 0.5 ? a + (c - a) * u * 2 : c + (b - c) * (u * 2 - 1));
+      return [curve(ax, cx, bx) - straight(ax, cx, bx), curve(ay, cy, by) - straight(ay, cy, by)];
+    };
+    const left = Math.abs(l.b - r.s);
+    if (r.legs[1]) {
+      const d = turn(l, r.legs[1], (c) => 0.5 - left / c[0] / 2);
+      if (d[0] || d[1]) return d;
+    }
+    const gone = Math.abs(r.s - l.a);
+    return r.lastLeg ? turn(r.lastLeg, l, (c) => 0.5 + gone / c[1] / 2) : [0, 0];
   }
 
   lane(l: Lane) {
@@ -404,7 +541,15 @@ export class View {
     const x = this.x;
     const sel = game.sel?.id === l.id;
     const hov = game.hover?.id === l.id;
-    this.path(l.pts);
+    const J = this.junctions();
+    const [t0, t1] = J.trim.get(l.id) ?? [0, 0];
+    this.path(l.pts, t0, l.pts.length / 2 - 1 - t1);
+    // The curve belongs to the lane that ends here, or to the first of two that cross.
+    for (const c of J.arcs)
+      if (c.l === l.id) {
+        x.moveTo(this.sx(c.p[0]), this.sy(c.p[1]));
+        x.quadraticCurveTo(this.sx(c.p[2]), this.sy(c.p[3]), this.sx(c.p[4]), this.sy(c.p[5]));
+      }
     if (sel || hov) {
       x.strokeStyle = C.netDim + (sel ? '.28)' : '.16)');
       x.lineWidth = 9;
@@ -427,7 +572,28 @@ export class View {
     x.setLineDash([]);
   }
 
-  /** Roads and bridges, finished or marked out. */
+  /** Finished road: every edge first and then every surface, so sections and junctions run into each other. */
+  roads() {
+    const x = this.x;
+    const w = roadWidth(game.cam.z);
+    const done = game.sim.s.structs.filter((s) => s.kind === 'road' && s.state === 'done');
+    for (const edge of [true, false]) {
+      const paint = (cond: number) => {
+        x.strokeStyle = edge ? `rgba(190,200,205,${0.42 * (cond > 60 ? 1 : 0.55)})` : 'rgba(38,44,48,1)';
+        x.lineWidth = edge ? w + 2 : w;
+        x.stroke();
+      };
+      for (const s of done) this.path(s.pts!), paint(s.cond);
+      for (const c of this.junctions().arcs)
+        if (c.road) {
+          x.beginPath();
+          x.moveTo(this.sx(c.p[0]), this.sy(c.p[1]));
+          x.quadraticCurveTo(this.sx(c.p[2]), this.sy(c.p[3]), this.sx(c.p[4]), this.sy(c.p[5]));
+          paint(c.road);
+        }
+    }
+  }
+  /** Bridges, wear, and whatever is only marked out. */
   works(s: Struct) {
     const x = this.x;
     const z = game.cam.z;
@@ -443,7 +609,7 @@ export class View {
       x.lineCap = 'round';
       return;
     }
-    const w = Math.max(2.4, Math.min(12, z * 0.55));
+    const w = roadWidth(z);
     const fine = s.cond > 60 ? 1 : 0.55;
     if (s.kind === 'bridge' && s.cond <= 10) {
       x.strokeStyle = C.bad;
@@ -463,13 +629,6 @@ export class View {
       x.lineWidth = w;
       x.stroke();
       x.lineCap = 'round';
-    } else {
-      x.strokeStyle = `rgba(190,200,205,${0.42 * fine})`;
-      x.lineWidth = w + 2;
-      x.stroke();
-      x.strokeStyle = 'rgba(38,44,48,.96)';
-      x.lineWidth = w;
-      x.stroke();
     }
     if (s.cond < (game.lens === 'wear' ? 70 : 45) && s.cond > 10) {
       // Worn through in places.
@@ -628,18 +787,14 @@ export class View {
 
   route(plan: NonNullable<typeof game.plan>) {
     const x = this.x;
-    for (const [res, col] of [[plan.toSrc, 'rgba(168,210,227,.8)'], [plan.toDst, plan.ok ? '#fff1d8' : C.bad]] as const) {
+    for (const [res, col] of [[plan.first?.toSrc, 'rgba(168,210,227,.8)'], [plan.first?.toDst, 'rgba(168,210,227,.8)'], [plan.toSrc, 'rgba(168,210,227,.8)'], [plan.toDst, plan.ok ? '#fff1d8' : C.bad]] as const) {
       if (!res) continue;
-      for (const l of res.legs) {
-        const lane = game.sim.lane(l.lane);
-        if (!lane) continue;
-        this.path(lane.pts, l.a, l.b);
-        x.strokeStyle = col;
-        x.lineWidth = 2.4;
-        x.setLineDash([8, 7]);
-        x.lineDashOffset = -this.time * 22 * (l.b >= l.a ? 1 : -1);
-        x.stroke();
-      }
+      this.way(res.legs);
+      x.strokeStyle = col;
+      x.lineWidth = 2.4;
+      x.setLineDash([8, 7]);
+      x.lineDashOffset = -this.time * 22;
+      x.stroke();
     }
     x.setLineDash([]);
   }
@@ -649,17 +804,14 @@ export class View {
     if (s?.kind !== 'robot') return;
     const r = game.sim.robot(s.id);
     if (!r) return;
-    r.legs.forEach((l, i) => {
-      const lane = game.sim.lane(l.lane);
-      if (!lane) return;
-      this.path(lane.pts, i === 0 && !r.at ? r.s : l.a, l.b);
-      this.x.strokeStyle = '#fff1d8';
-      this.x.lineWidth = 2;
-      this.x.stroke();
-    });
+    this.way(r.legs.map((l, i) => (i === 0 && !r.at ? { ...l, a: r.s } : l)));
+    this.x.strokeStyle = '#fff1d8';
+    this.x.lineWidth = 2;
+    this.x.stroke();
   }
 
   label(text: string, px: number, py: number, col: string, size = 13, weight = 400, align: CanvasTextAlign = 'center', font = FONT) {
+    if (this.barred(py)) return;
     const x = this.x;
     x.font = `${weight} ${size}px ${font}`;
     x.textAlign = align;
@@ -818,8 +970,13 @@ export class View {
     x.setLineDash([]);
   }
 
+  private barred(y: number) {
+    return y < 30 || y > this.h - 26;
+  }
   /** Name and order tags of a place. Drawn last, so that nothing covers them. */
   names(p: Place) {
+    // Nothing is written under the bars at the top and bottom of the screen.
+    if (this.barred(this.sy(p.y))) return;
     const x = this.x;
     const sel = game.sel?.id === p.id;
     const hov = game.hover?.id === p.id;
@@ -997,8 +1154,9 @@ export class View {
         if (!sel && r.state !== 'stranded') continue;
       }
       const f = game.speed ? alpha : 1;
-      const wx = (r.px ?? r.x) + (r.x - (r.px ?? r.x)) * f;
-      const wy = (r.py ?? r.y) + (r.y - (r.py ?? r.y)) * f;
+      const [ox, oy] = z > 7 ? this.lean(r) : [0, 0];
+      const wx = (r.px ?? r.x) + (r.x - (r.px ?? r.x)) * f + ox;
+      const wy = (r.py ?? r.y) + (r.y - (r.py ?? r.y)) * f + oy;
       const px = this.sx(wx);
       const py = this.sy(wy);
       if (px < -20 || py < -20 || px > this.w + 20 || py > this.h + 20) continue;

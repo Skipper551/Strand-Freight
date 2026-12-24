@@ -2,7 +2,7 @@ import { DAY, TICKS_PER_MIN } from './const';
 import { BASE_RATE, buildGraph, GEN_RADIUS, GEN_RATE, SHELTER_RADIUS, SITE_REACH, type Graph } from './graph';
 import { GOODS, type GoodId, type Stock } from './goods';
 import { laneGeo, type LaneGeo } from './lanes';
-import { centreWant, shareOf, through, worksNeed } from './centre';
+import { centreWant, otherWay, pull, shareOf, through, worksNeed } from './centre';
 import { defOf, isBase, PLACE_DEFS } from './places';
 import { Rng } from './rng';
 import { generateTerrain, H, N, W, type Terrain } from './terrain';
@@ -231,6 +231,8 @@ export class Sim {
       s[g] = (s[g] ?? 0) + q;
     };
     for (const r of this.s.robots) {
+      const n = r.job?.next;
+      if (n) for (const i of n.items) add(this.reserved, n.src!, i.good, i.qty), add(this.incoming, n.dst, i.good, i.qty);
       if (r.job?.kind === 'haul') {
         if (r.job.phase === 'toSrc') for (const i of r.job.items) add(this.reserved, r.job.src!, i.good, i.qty);
         for (const i of r.job.phase === 'toSrc' ? r.job.items : r.cargo) add(this.incoming, r.job.dst, i.good, i.qty);
@@ -298,8 +300,13 @@ export class Sim {
     const ua = use(a);
     const ub = use(b);
     if (a.dc && !b.dc && (defOf(b.key).makes[g] ?? 0) * b.size > ub) return 0;
-    // Nobody behind the centre uses it, so it only takes what the giver has too much of.
-    if (b.dc && ua && !ub && net <= 0) return Math.max(0, Math.min(spare, Math.floor((a.stock[g] ?? 0) - this.held(from, g) - this.target(a, g))));
+    if (a.dc && !b.dc && !otherWay(this, b, g, a.id)) {
+      // Goods on a shelf are there to be used. When they cannot cover everyone who is short, each gets a fair part.
+      const short = pull(this, a, g, '');
+      return short <= spare ? spare : Math.ceil((spare * Math.min(short, this.want(to, g))) / short);
+    }
+    // Nobody behind the centre uses it, or the giver got it from that centre, so it only takes what is too much there.
+    if (b.dc && ua && net <= 0 && (!ub || (!a.dc && !otherWay(this, a, g, b.id)))) return Math.max(0, Math.min(spare, Math.floor((a.stock[g] ?? 0) - this.held(from, g) - this.target(a, g))));
     if (net > 0 || !ua || !ub || !b.joined) return spare;
     const even = ((a.stock[g] ?? 0) - this.held(from, g)) * ub - ((b.stock[g] ?? 0) + this.due(to, g)) * ua;
     return Math.max(0, Math.min(spare, Math.floor(even / (ua + ub))));

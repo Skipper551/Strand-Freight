@@ -1,4 +1,5 @@
 import { Ground, H, N, W, type Terrain } from '../sim/terrain';
+import { GH, GRID, GW } from '../sim/wild';
 
 /**
  * The scanned land. Contours are worked out per pixel from a smooth surface through the height grid,
@@ -19,11 +20,13 @@ function riverMap(t: Terrain): Uint8Array {
         const x = (c[j - 3] + (c[j] - c[j - 3]) * f) * RIVER_K;
         const y = (c[j - 2] + (c[j + 1] - c[j - 2]) * f) * RIVER_K;
         const z = c[j - 1] + (c[j + 2] - c[j - 1]) * f;
-        const r = (z < 0.75 ? 0.35 + 0.35 * z : 0.62 + 3.2 * (z - 0.75)) * RIVER_K;
+        // A stream starts as a trickle, not at full width.
+        const head = Math.min(1, (j / 3 - 1 + f) / 9);
+        const r = (z < 0.75 ? 0.35 + 0.35 * z : 0.62 + 3.2 * (z - 0.75)) * RIVER_K * (0.3 + 0.7 * head);
         for (let yy = Math.max(0, Math.floor(y - r - 1)); yy <= Math.min(h - 1, y + r + 1); yy++)
           for (let xx = Math.max(0, Math.floor(x - r - 1)); xx <= Math.min(w - 1, x + r + 1); xx++) {
             const d = Math.hypot(xx + 0.5 - x, yy + 0.5 - y);
-            const v = Math.min(1, Math.max(0, (r + 0.5 - d) / r)) * (0.35 + 0.65 * z) * 255;
+            const v = Math.min(1, Math.max(0, (r + 0.5 - d) / r)) * (0.35 + 0.65 * z) * (0.4 + 0.6 * head) * 255;
             if (v > out[yy * w + xx]) out[yy * w + xx] = v;
           }
       }
@@ -40,7 +43,8 @@ precision highp sampler2D;
 uniform sampler2D uH;     // metres
 uniform sampler2D uG;     // unused, forest, scree, ruins
 uniform sampler2D uR;     // river shape at three times the detail
-uniform sampler2D uD;     // trail, unused, rain, hazard
+uniform sampler2D uD;     // trail, unused, unused, hazard
+uniform sampler2D uW;     // rain, on the coarse weather grid
 uniform vec2 uRes;
 uniform vec2 uCam;
 uniform float uScale;     // pixels per cell
@@ -48,6 +52,7 @@ uniform float uTime;
 uniform float uIntro;
 out vec4 o;
 const vec2 SZ = vec2(${W}.,${H}.);
+const vec2 uGrid = vec2(${GW * GRID}.,${GH * GRID}.);
 
 float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
 float th(ivec2 c){ return texelFetch(uH, clamp(c, ivec2(0), ivec2(SZ)-1), 0).r; }
@@ -101,6 +106,7 @@ void main(){
   vec4 g = texture(uG, (p+wob)/SZ);
   float rv = texture(uR, p/SZ).r;
   vec4 d = texture(uD, p/SZ);
+  float wet = texture(uW, p/uGrid).r;
   float e = clamp((s.z-60.)/900., 0., 1.);
   float near = smoothstep(4., 12., uScale);
   float fine = smoothstep(9., 24., uScale);
@@ -194,16 +200,12 @@ void main(){
     c += vec3(.23,.19,.12)*vein*bt*.40;
   }
 
-  // Timefall: the land goes dark and wet under it, with rain falling across
-  if(d.b > .01){
-    float edge_ = d.b*(.72+.56*fbm(p*.22 + vec2(-uTime*.05, uTime*.02)));
+  // Timefall: the land goes dark and wet under it. The drops themselves are drawn over this, on every frame
+  if(wet > .01){
+    float edge_ = wet*(.72+.56*fbm(p*.22 + vec2(-uTime*.05, uTime*.02)));
     float r = smoothstep(.10,.62,edge_);
-    vec2 q = vec2(px.x + px.y*.22, px.y);
-    float col = hash(vec2(floor(q.x/3.), 4.));
-    float streak = step(.62,col)*smoothstep(.72,1.,fract(q.y/170. + col*13. - uTime*(1.5+col)));
     float grey = dot(c, vec3(.30,.55,.15));
     c = mix(c, vec3(grey)*vec3(.44,.50,.57) + vec3(.012,.017,.024), r*.86);
-    c += vec3(.50,.58,.64)*streak*r*.30;
     float rim = smoothstep(.05,.14,edge_)*(1.-smoothstep(.14,.30,edge_));
     c += (.5+.5*cos(6.283*(edge_*3.6+vec3(.0,.33,.67))))*rim*.055;
   }
@@ -213,11 +215,7 @@ void main(){
   float cross_ = (1.-smoothstep(.0,1.1,min(gd.x,gd.y)))*(1.-smoothstep(5.,8.,max(gd.x,gd.y)));
   c += vec3(.55,.68,.74)*cross_*.6;
 
-  // Scanner sweep, and the reveal on a new game
-  float sweep = mod(uTime*11., 900.) - 40.;
-  float sd = p.x - sweep;
-  float trail_ = sd < 0. ? exp(sd*.075) : 0.;
-  c += line*(c20*k20*.5+c100*.5)*trail_*.42 + vec3(.55,.76,.86)*exp(-sd*sd*3.)*.16;
+  // The reveal on a new game
   if(uIntro < 1.){
     float r = length(p - uCam)/420.;
     float f = uIntro*1.25;
@@ -228,16 +226,72 @@ void main(){
   c = mix(vec3(dot(c,vec3(.3,.55,.15))), c, .86)*vec3(.94,1.,1.05);
   vec2 v = (gl_FragCoord.xy/uRes-.5);
   c *= 1.-.42*dot(v,v);
-  o = vec4(mix(ink, c, inside), 1.);
+  // The contours go along in the fourth channel, for the scanner to light up as it passes.
+  o = vec4(mix(ink, c, inside), (c20*k20*.5+c100*.5)*inside);
 }`;
 
+/** What moves: falling rain and the scanner. Cheap enough to draw on every frame over the finished land. */
+const OVER = `#version 300 es
+precision highp float;
+uniform sampler2D uL;     // the land
+uniform sampler2D uW;     // rain
+uniform vec2 uRes;
+uniform vec2 uCam;
+uniform float uScale;
+uniform float uTime;
+uniform float uDpr;
+uniform float uWet;       // whether any rain is about
+out vec4 o;
+const vec2 SZ = vec2(${W}.,${H}.);
+const vec2 GR = vec2(${GW * GRID}.,${GH * GRID}.);
+float hash(float n){ return fract(sin(n*91.345)*47453.5453); }
+float drops(vec2 q, float wide, float len, float speed, float seed){
+  float k = floor(q.x/wide);
+  float h = hash(k+seed);
+  float f = fract(q.y/len + h*17. - uTime*speed*(.8+.5*h));
+  float x = abs(fract(q.x/wide)-.5)*wide;
+  return step(.5,h)*smoothstep(.70,.98,f)*(1.-smoothstep(.98,1.,f))*(1.-smoothstep(.35,.95,x));
+}
+void main(){
+  vec4 l = texelFetch(uL, ivec2(gl_FragCoord.xy), 0);
+  vec3 c = l.rgb;
+  vec2 px = vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y);
+  vec2 p = uCam + (px - uRes*.5)/uScale;
+  float in_ = step(0., min(min(p.x,p.y), min(SZ.x-p.x, SZ.y-p.y)));
+  if(uWet > 0. && in_ > 0.){
+    float r = smoothstep(.10,.55, texture(uW, p/GR).r);
+    if(r > 0.){
+      vec2 q = px/uDpr; q.x += q.y*.20;
+      float s = drops(q, 5., 210., 2.6, 3.) + .6*drops(q+41., 3., 130., 2.1, 57.);
+      c += vec3(.50,.58,.64)*s*r*.26;
+    }
+  }
+  float sd = p.x - (mod(uTime*11., 900.) - 40.);
+  if(in_ > 0. && sd < 3. && sd > -70.){
+    float g = sd*uScale/uDpr;
+    c += vec3(.55,.76,.86)*(l.a*(sd < 0. ? exp(sd*.075) : 0.)*.40 + exp(-g*g*.6)*.22 + exp(-abs(g)*.10)*.05);
+  }
+  o = vec4(c, 1.);
+}`;
+
+/** Frames one refresh of the land is spread over while the view stands still. */
+const STRIPS = 8;
 export class TerrainGL {
   private gl: WebGL2RenderingContext | null;
   private prog!: WebGLProgram;
   private u: Record<string, WebGLUniformLocation | null> = {};
   private texG: WebGLTexture | null = null;
   private texD: WebGLTexture | null = null;
+  private texW: WebGLTexture | null = null;
+  private over!: WebGLProgram;
+  private v: Record<string, WebGLUniformLocation | null> = {};
+  /** The land as last finished, and the one being worked on a strip at a time. */
+  private land: { t: WebGLTexture; f: WebGLFramebuffer }[] = [];
+  private size = '';
+  private strip = 0;
+  private from = { cx: 0, cy: 0, scale: 1, time: 0 };
   private dyn = new Uint8Array(N * 4);
+  private rain = new Uint8Array(GW * GH);
   private flat: HTMLCanvasElement | null = null;
   ok = false;
 
@@ -252,19 +306,24 @@ export class TerrainGL {
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
       return s;
     };
-    this.prog = gl.createProgram()!;
-    gl.attachShader(this.prog, sh(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(this.prog, sh(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(this.prog);
-    if (!gl.getProgramParameter(this.prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.prog) ?? 'link');
-    gl.useProgram(this.prog);
+    const link = (frag: string) => {
+      const p = gl.createProgram()!;
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, VERT));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, frag));
+      gl.bindAttribLocation(p, 0, 'p');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
+      return p;
+    };
+    this.prog = link(FRAG);
+    this.over = link(OVER);
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(this.prog, 'p');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uH', 'uG', 'uD', 'uR', 'uRes', 'uCam', 'uScale', 'uTime', 'uIntro']) this.u[n] = gl.getUniformLocation(this.prog, n);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    for (const n of ['uH', 'uG', 'uD', 'uR', 'uW', 'uRes', 'uCam', 'uScale', 'uTime', 'uIntro']) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ['uL', 'uW', 'uRes', 'uCam', 'uScale', 'uTime', 'uDpr', 'uWet']) this.v[n] = gl.getUniformLocation(this.over, n);
     this.ok = true;
   }
 
@@ -304,16 +363,26 @@ export class TerrainGL {
     this.texD = this.tex(2, true);
     this.dyn.fill(0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.dyn);
+    this.texW = this.tex(4, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, GW, GH, 0, gl.RED, gl.UNSIGNED_BYTE, this.rain);
     void this.texG;
   }
 
-  /** Uploads the layers that change: trails, rain and hazards. */
-  setDynamic(trail: Float32Array, rain?: Float32Array, hazard?: Float32Array) {
+  /** Uploads the weather. It is coarse, and the card spreads it out by itself. */
+  setRain(rain: Float32Array) {
+    if (!this.gl || !this.texW) return;
+    for (let i = 0; i < rain.length; i++) this.rain[i] = Math.min(255, rain[i] * 255);
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.texW);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RED, gl.UNSIGNED_BYTE, this.rain);
+  }
+  /** Uploads the layers that change slowly: trails and hazards. */
+  setDynamic(trail: Float32Array, hazard?: Float32Array) {
     if (!this.gl || !this.texD) return;
     const d = this.dyn;
     for (let i = 0; i < N; i++) {
       d[4 * i] = trail[i] * 255;
-      d[4 * i + 2] = rain ? rain[i] * 255 : 0;
       d[4 * i + 3] = hazard ? hazard[i] * 255 : 0;
     }
     const gl = this.gl;
@@ -322,7 +391,25 @@ export class TerrainGL {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, d);
   }
 
-  draw(cx: number, cy: number, scale: number, time: number, intro: number) {
+  /** Room to draw the land in, twice over. */
+  private rooms(width: number, height: number) {
+    const gl = this.gl!;
+    if (this.size === `${width}x${height}`) return;
+    this.size = `${width}x${height}`;
+    for (const l of this.land) gl.deleteTexture(l.t), gl.deleteFramebuffer(l.f);
+    this.land = [0, 1].map(() => {
+      const t = this.tex(5, false)!;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const f = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      return { t, f };
+    });
+    this.strip = 0;
+  }
+
+  /** Draws a frame. With `all` the land is drawn afresh, otherwise a strip of the next picture of it is. */
+  draw(cx: number, cy: number, scale: number, time: number, intro: number, dpr: number, all: boolean, now: number, wet: boolean) {
     const { width, height } = this.canvas;
     if (!this.gl) {
       const c = this.canvas.getContext('2d');
@@ -333,17 +420,60 @@ export class TerrainGL {
       return;
     }
     const gl = this.gl;
+    const fresh = this.size !== `${width}x${height}`;
+    this.rooms(width, height);
     gl.viewport(0, 0, width, height);
+    if (all || fresh || now - this.lastStrip >= 24) {
+      this.lastStrip = now;
+      this.renew(width, height, cx, cy, scale, time, intro, all || fresh);
+    }
+    // Without rain only the scanner moves, and it is slow.
+    if (!all && !fresh && !wet && now - this.lastOver < 48) return;
+    this.lastOver = now;
+    gl.useProgram(this.over);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.land[0].t);
+    gl.uniform1i(this.v.uL, 5);
+    gl.uniform1i(this.v.uW, 4);
+    gl.uniform2f(this.v.uRes, width, height);
+    gl.uniform2f(this.v.uCam, cx, cy);
+    gl.uniform1f(this.v.uScale, scale);
+    gl.uniform1f(this.v.uTime, time);
+    gl.uniform1f(this.v.uDpr, dpr);
+    gl.uniform1f(this.v.uWet, wet ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  private lastStrip = 0;
+  private lastOver = 0;
+  /** Draws the land again: all of it, or the next strip of it. */
+  private renew(width: number, height: number, cx: number, cy: number, scale: number, time: number, intro: number, all: boolean) {
+    const gl = this.gl!;
+    gl.useProgram(this.prog);
+    if (all) this.strip = 0;
+    if (this.strip === 0) this.from = { cx, cy, scale, time };
+    const y0 = Math.floor((height * this.strip) / STRIPS);
+    const y1 = Math.floor((height * (this.strip + 1)) / STRIPS);
+    const at = this.from;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.land[1].f);
+    if (!all) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, width, y1 - y0);
+    }
     gl.uniform1i(this.u.uH, 0);
     gl.uniform1i(this.u.uG, 1);
     gl.uniform1i(this.u.uD, 2);
     gl.uniform1i(this.u.uR, 3);
+    gl.uniform1i(this.u.uW, 4);
     gl.uniform2f(this.u.uRes, width, height);
-    gl.uniform2f(this.u.uCam, cx, cy);
-    gl.uniform1f(this.u.uScale, scale);
-    gl.uniform1f(this.u.uTime, time);
+    gl.uniform2f(this.u.uCam, at.cx, at.cy);
+    gl.uniform1f(this.u.uScale, at.scale);
+    gl.uniform1f(this.u.uTime, at.time);
     gl.uniform1f(this.u.uIntro, intro);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+    this.strip = all ? 0 : (this.strip + 1) % STRIPS;
+    if (this.strip === 0) this.land.reverse();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   /** Plain picture for browsers without WebGL2. */

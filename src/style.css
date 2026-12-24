@@ -73,6 +73,7 @@ option:disabled { color: #6b777c; }
 .gd b { font: 400 var(--t1)/16px var(--mono); }
 .gd i { grid-column: 1 / 3; height: 3px; background: var(--hair); }
 .gd i u { display: block; height: 3px; background: var(--dim); }
+.gd.idle { opacity: 0.4; }
 .gd:hover { background: var(--hover); }
 .gd.low b { color: var(--coral); }
 .gd.low i u { background: var(--coral); }
@@ -329,6 +330,7 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 
 /* Tray ------------------------------------------------------------------------------------- */
 .tray { left: calc(var(--dock) + 16px); right: 16px; bottom: 48px; max-width: 1080px; margin: 0 auto; padding: 12px 18px 14px; transition: opacity 0.15s; }
+.draw ~ .tray { left: calc(var(--dock) + 360px); }
 .tray.away { opacity: 0.12; pointer-events: none; }
 .tray header { margin-bottom: 8px; gap: 20px; align-items: center; }
 .tray header h2 { flex: 1; white-space: nowrap; }
@@ -338,6 +340,12 @@ button.stock:hover:not(:disabled), .ln:hover, .so:hover, .cd:hover, .trn:hover, 
 .cols { display: grid; grid-template-columns: 176px 1fr 276px; gap: 28px; }
 .cols.two { display: grid; grid-template-columns: 1fr 240px; margin: 0; }
 .from { display: grid; gap: 2px; color: var(--dim); font-size: var(--t1); margin-bottom: 8px; }
+.from.along { margin: 8px 0 4px; }
+.crew { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.crew span { flex: 1; }
+.crew b { font: 400 var(--t2)/20px var(--mono); min-width: 20px; text-align: center; }
+.crew button:not(.a) { width: 28px; height: 28px; border: 1px solid var(--hair2); text-align: center; }
+.crew button:not(.a):hover { border-color: var(--ice); }
 .from select { font-size: var(--t2); width: 100%; }
 .qty { display: grid; grid-template-columns: 36px 48px 36px auto; height: 36px; align-items: stretch; }
 .qty button { border: 1px solid var(--hair2); text-align: center; }
@@ -457,7 +465,7 @@ dd { color: var(--dim); line-height: 19px; }
 .keys kbd { margin: 0 6px 0 0; color: var(--bone); }
 
 @media (max-width: 1500px) {
-  .goods > .cap, .nw { display: none; }
+  .nw { display: none; }
   .fm { margin-right: 16px; }
 }
 @media (max-width: 1360px) {

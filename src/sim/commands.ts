@@ -1,5 +1,5 @@
 import { placeStruct } from './build';
-import { haul } from './dispatch';
+import { haul, type Along } from './dispatch';
 import { resample } from './lanes';
 import { cancelJob, isFree, resume, sendHome, startRescue } from './robots';
 import { batteryCap, ROBOTS } from './robotTypes';
@@ -101,17 +101,19 @@ export function rerouteAll(sim: Sim) {
   for (const r of sim.s.robots) if (r.job && r.state === 'move') resume(sim, r);
 }
 
-export function sendHaul(sim: Sim, rid: string, src: string, dst: string, items: Item[], due = 1e12): string {
+export function sendHaul(sim: Sim, rid: string, src: string, dst: string, items: Item[], due = 1e12, along?: Along): string {
   const r = sim.robot(rid);
   if (!r || !isFree(r)) return 'That robot is busy';
   if (!sim.place(src)?.joined) return `${sim.nameOf(src)} is not on the network yet, so nothing can be collected there`;
-  return haul(sim, r, src, dst, items, due) ? '' : 'No route it can take';
+  return haul(sim, r, src, dst, items, due, undefined, along) ? '' : 'No route it can take';
 }
 
+/** What still helps a robot nobody can reach. */
+const HOPE = 'A generator within reach of it lets it charge, or a recovery crew carries it home after a day and a half';
 export function recall(sim: Sim, rid: string): string {
   const r = sim.robot(rid);
   if (!r) return 'No such robot';
-  if (r.state === 'stranded') return 'It is stranded and needs recovery';
+  if (r.state === 'stranded') return `It is stranded. ${HOPE}`;
   if (r.job) cancelJob(sim, r);
   else sendHome(sim, r);
   return '';
@@ -122,9 +124,9 @@ export function rescue(sim: Sim, tid: string): string {
   const t = sim.robot(tid);
   if (!t || t.state !== 'stranded') return 'It does not need help';
   const free = sim.s.robots.filter(isFree).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y));
-  if (!free.length) return 'No robot is free to go';
+  if (!free.length) return `No robot is free to go. ${HOPE}`;
   for (const r of free) if (startRescue(sim, r, t)) return '';
-  return 'No free robot can get there and back on its battery';
+  return `No free robot can get there and back. ${HOPE}`;
 }
 
 export function setKit(sim: Sim, rid: string, spare: boolean, cover: boolean): string {

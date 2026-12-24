@@ -59,6 +59,10 @@ export interface Centre {
   hold: GoodId[] | null;
   /** modules on order */
   works: { mods: Partial<Mods>; need: Stock; got: Stock; progress: number } | null;
+  /** crates passed on so far */
+  sent?: number;
+  /** crates passed on to settlements lately, and how many km off they are from here and from the closest maker, times crates */
+  use?: { crates: number; near: number; far: number };
 }
 
 export type StructKind = 'generator' | 'shelter' | 'bridge' | 'road' | 'rail' | 'dc';
@@ -231,6 +235,8 @@ export interface Job {
   so?: string;
   home?: string;
   started: number;
+  /** what it does straight after, when it carries something on the way out to its real load */
+  next?: Job;
 }
 
 export interface Robot {
@@ -328,7 +334,21 @@ export interface Standing {
   note: string;
 }
 
+/** What the bot that can play the game remembers. */
+export interface BotState {
+  on: boolean;
+  group: string;
+  /** places it has led a lane to */
+  linked: string[];
+  /** one-off jobs already done */
+  done: string[];
+  /** standing orders it made, so it never removes one of yours */
+  orders: string[];
+  /** its latest moves, newest last */
+  said: { t: number; text: string; why: string; x?: number; y?: number }[];
+}
 export interface State {
+  bot?: BotState;
   v: number;
   seed: number;
   /** how the region's places are laid out; missing in saves from before settlements were spread out */

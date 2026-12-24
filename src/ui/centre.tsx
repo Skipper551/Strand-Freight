@@ -1,10 +1,10 @@
 import { useState } from 'preact/hooks';
 import { game } from '../game';
-import { baseCrew, capacity, centreCost, centreCrew, dropWorks, extend, farCrew, FIRST, holds, idleWhy, limits, MOD_IDS, MODS, removeCentre, serves, shareOf, STORE_BLOCK, total, worksNeed } from '../sim/centre';
+import { aimOf, baseCrew, capacity, centreCost, centreCrew, crewOf, dropWorks, extend, fairCrew, farCrew, FIRST, holds, idleWhy, limits, MOD_IDS, MODS, partners, removeCentre, serves, sizeCrew, STORE_BLOCK, total, worksNeed } from '../sim/centre';
 import { standingOpen } from '../sim/commands';
 import { GOOD_IDS, GOODS, type GoodId } from '../sim/goods';
 import type { Place } from '../sim/types';
-import { Bar, Cause, Costs, dur, Figs, low, many, Row, Sheet, Why } from './bits';
+import { Bar, Cause, Costs, dur, Figs, low, many, num, Row, Sheet, short, Why } from './bits';
 import { Good } from './icons';
 import { RainNote } from './wild';
 
@@ -63,6 +63,18 @@ export function CentrePanel({ p }: { p: Place }) {
   const idle = idleWhy(sim, p);
   const far = farCrew(sim, p);
   const here = sim.s.robots.filter((r) => r.at === p.id);
+  const near = partners(sim, p.id).map((id) => sim.place(id)!).filter((q) => q?.joined && !q.dc);
+  const past = links.filter((q) => !near.includes(q));
+  const crew = crewOf(sim, p);
+  const n = crew ? sim.s.robots.filter((r) => r.group === crew.id).length : 0;
+  const start = fairCrew(sim, p);
+  const size = (k: number) => {
+    sizeCrew(sim, p, k);
+    if (!k) g.say(`${p.name} has no crew of its own now. Its orders went back to the others`);
+    g.poke();
+  };
+  const use = dc.use;
+  const names = (l: Place[]) => l.map((q) => short(q.name)).join(', ');
   const more = (k: keyof typeof MODS) => {
     const e = extend(sim, p, k);
     if (e) g.say(e, 'bad');
@@ -83,13 +95,13 @@ export function CentrePanel({ p }: { p: Place }) {
         )
       }
     >
-      <p class="blurb">{links.length ? `Serves ${links.map((q) => q.name).join(', ')}.` : 'It serves nobody yet. Connect the places it should keep supplied.'}</p>
+      <p class="blurb">{links.length ? `Serves ${near.length ? names(near) : ''}${near.length && past.length ? ', and through other centres ' : past.length ? 'through other centres ' : ''}${names(past)}.` : 'It serves nobody yet. Connect the places it should keep supplied.'}</p>
       {stop.map((l) => (
         <div key={l.mod} class="why bad">
           <p>
             <b>{l.mod === 'store' ? 'Storage is' : `${MODS[l.mod].many[0].toUpperCase()}${MODS[l.mod].many.slice(1)} are`} the bottleneck.</b> {l.text}. {l.fix}.
           </p>
-          <button onClick={() => more(l.mod)}>Add {l.mod === 'store' ? 'storage' : `a ${MODS[l.mod].name.toLowerCase()}`}</button>
+          {l.full ? <button onClick={() => g.useTool('dc')}>Place another centre</button> : <button onClick={() => more(l.mod)}>Add {l.mod === 'store' ? 'storage' : `a ${MODS[l.mod].name.toLowerCase()}`}</button>}
         </div>
       ))}
       {!stop.length && idle && links.length > 0 && <Cause a={{ tone: 'warn', text: 'Nothing to pass on', fix: idle }} />}
@@ -100,14 +112,42 @@ export function CentrePanel({ p }: { p: Place }) {
           </p>
           <button
             onClick={() => {
-              const q = baseCrew(sim, p);
-              g.say(`${q.name} has ${sim.s.robots.filter((r) => r.group === q.id).length} robots and waits here`, 'good');
+              baseCrew(sim, p, start);
+              g.say(`${many(start, 'robot')} from the other groups will wait at ${p.name} and work the orders around it`, 'good');
               g.poke();
             }}
           >
-            Base a crew here
+            Base {many(start, 'robot')} here
           </button>
         </div>
+      )}
+      {crew && (
+        <div class="crew">
+          <span>Robots based here</span>
+          <button aria-label="One robot fewer" onClick={() => size(n - 1)} disabled={!n}>
+            -
+          </button>
+          <b>{n}</b>
+          <button aria-label="One robot more" onClick={() => size(n + 1)}>
+            +
+          </button>
+          <button class="a" onClick={() => size(0)}>
+            Send them back
+          </button>
+        </div>
+      )}
+      {use && use.crates > 5 && (
+        <Figs
+          list={
+            use.near && use.far / use.near > 1.05
+              ? [
+                  { v: `${(use.near / use.crates).toFixed(1)} km`, k: 'to their doors from here' },
+                  { v: `${(use.far / use.crates).toFixed(1)} km`, k: 'from where goods are made' },
+                  { v: num(p.dc!.sent ?? 0), k: 'crates passed on' },
+                ]
+              : [{ v: num(p.dc!.sent ?? 0), k: 'crates passed on' }]
+          }
+        />
       )}
       {!stop.length && !idle && <Why id={p.id} />}
       <h3>
@@ -193,7 +233,7 @@ export function CentrePanel({ p }: { p: Place }) {
       )}
       {shown.map((k) => {
         const n = p.stock[k] ?? 0;
-        const aim = shareOf(sim, p, k);
+        const aim = aimOf(sim, p, k);
         const way = sim.due(p.id, k);
         return (
           <button key={k} class="stock mk" title={`See ${low(k)} across the network`} onClick={() => g.select({ kind: 'good', id: k })}>
@@ -212,7 +252,7 @@ export function CentrePanel({ p }: { p: Place }) {
       <Figs
         list={[
           { v: String(here.length), k: 'robots here' },
-          { v: String(links.length), k: 'places served' },
+          { v: String(near.length), k: 'places linked' },
           { v: `${Math.round((have / cap) * 100)}%`, k: 'full', bad: have / cap > 0.95 },
         ]}
       />

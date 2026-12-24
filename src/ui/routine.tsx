@@ -123,11 +123,14 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
   const g = game;
   const s = g.sim;
   const at = s.s.robots.filter((r) => r.job?.so === o.id).length;
-  const bad = STALLED.test(o.note) && !o.paused;
+  const crew = s.s.groups.find((q) => q.id === o.group);
+  const nobody = !!crew && !s.s.robots.some((r) => r.group === crew.id);
+  const note = nobody ? `${crew!.name} has no robots, so nobody works this` : o.note;
+  const bad = (nobody || STALLED.test(o.note)) && !o.paused;
   const on = g.openOrder === o.id;
   return (
     <>
-      <button class={`so ${on ? 'on' : ''} ${o.paused ? 'off' : ''} ${bad ? 'bad' : ''}`} title={o.paused ? 'Paused' : o.note || 'Running'} onClick={() => ((g.openOrder = on ? '' : o.id), poke())}>
+      <button class={`so ${on ? 'on' : ''} ${o.paused ? 'off' : ''} ${bad ? 'bad' : ''}`} title={o.paused ? 'Paused' : note || 'Running'} onClick={() => ((g.openOrder = on ? '' : o.id), poke())}>
         <span>
           {short(s.nameOf(o.a))} <u>{o.both ? 'and' : 'to'}</u> {short(s.nameOf(o.b))}
           {o.good && <Good g={o.good} s={14} />}
@@ -140,7 +143,7 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
       </button>
       {on && (
         <div class="open">
-          <p class={bad ? 'bad' : ''}>{o.paused ? 'Paused.' : at && !bad ? `${many(at, 'robot')} on it.` : `${o.note || 'Starting'}.`}</p>
+          <p class={bad ? 'bad' : ''}>{o.paused ? 'Paused.' : at && !bad ? `${many(at, 'robot')} on it.` : `${note || 'Starting'}.`}</p>
           <div class="ctl">
             <button title="Which orders go first when robots are short" onClick={() => ((o.priority = ((o.priority % 3) + 1) as 1 | 2 | 3), poke())}>
               {PRI[o.priority]}

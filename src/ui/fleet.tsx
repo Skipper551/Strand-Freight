@@ -3,6 +3,7 @@ import { game } from '../game';
 import { addGroup, assemble, recall, setGroup, standingOpen } from '../sim/commands';
 import { kgOf } from '../sim/goods';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
+import { isFree } from '../sim/robots';
 import { canAfford } from '../sim/sim';
 import type { Place, Robot, RobotType } from '../sim/types';
 import { sfx } from './audio';
@@ -11,10 +12,27 @@ import { Good, Shape } from './icons';
 import { robotStatus } from './status';
 
 const poke = () => game.poke();
+/** What a robot is doing in two or three words. */
+function brief(r: Robot): string {
+  const s = game.sim;
+  const j = r.job;
+  if (r.state === 'stranded') return 'stranded';
+  if (r.wait) return r.wait.startsWith('Waiting for') ? r.wait.replace(/^Waiting for (a |an )?/, 'needs ').replace(/ at .*/, '') : 'held up';
+  if (isFree(r)) return `at ${short(s.nameOf(r.at!))}`;
+  if (r.state === 'load' || r.state === 'unload') return `${r.state}ing`;
+  if (r.state === 'charge') return 'charging';
+  if (r.state === 'repair') return 'in repair';
+  if (r.state === 'shelter') return 'in shelter';
+  if (r.state === 'down') return 'fell';
+  if (!j) return 'moving';
+  if (j.kind === 'rescue') return 'to the rescue';
+  return `to ${short(s.nameOf(j.kind === 'haul' && j.phase === 'toSrc' ? j.src! : j.dst))}`;
+}
 const troubled = (r: Robot) => r.state === 'stranded' || r.cond < 40 || (r.cargo.length > 0 && r.quality < 0.6);
 const STATES: [string, string, (r: Robot) => boolean][] = [
   ['Trouble', 'Stranded, badly worn, or carrying spoiled goods', troubled],
-  ['Ready', 'Free at a base', (r) => !!r.at && !r.job],
+  ['Ready', 'Free to go', isFree],
+  ['Repair', 'On a repair bench', (r) => r.state === 'repair'],
   ['Waiting', 'Held up in a queue, or by something on the way', (r) => !!r.wait],
   ['Out', 'Working', () => true],
 ];
@@ -246,7 +264,7 @@ function Table() {
             <em class={b < 0.25 ? 'bad' : ''}>{Math.round(b * 100)}</em>
             <em class={r.cond < 45 ? 'bad' : ''}>{Math.round(r.cond)}</em>
             <span>{r.cargo.length > 0 ? <><Good g={r.cargo[0].good} s={14} />{r.cargo.reduce((n, c) => n + c.qty, 0)}</> : ''}</span>
-            <span class={st.tone === 'bad' ? 'bad' : ''}>{short(st.text)}</span>
+            <span class={st.tone === 'bad' ? 'bad' : ''}>{brief(r)}</span>
           </button>
         );
       })}

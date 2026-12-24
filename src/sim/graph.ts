@@ -65,19 +65,20 @@ export function buildGraph(sim: Sim): Graph {
     if (!list.some((a) => a.v === v && Math.abs(a.i - i) < 1)) list.push({ v, i });
   };
 
+  const places = sim.nodes().filter((n) => sim.place(n.id));
   // Finished generators stay as stops, so robots parked beside one are still on the map.
-  const nodes = [
-    ...sim.nodes(),
+  const sites = [
+    ...sim.nodes().filter((n) => !sim.place(n.id)),
     ...sim.s.structs
       .filter((s) => (s.kind === 'generator' || s.kind === 'shelter') && s.state !== 'supply')
       .map((s) => ({ id: s.id, x: s.x, y: s.y, r: SITE_REACH, charge: s.kind === 'generator' && s.state === 'done' && s.cond > 10 ? GEN_RATE : 0 })),
   ];
-  for (const n of nodes) vert(n.id, n.x, n.y, n.charge);
+  for (const n of [...places, ...sites]) vert(n.id, n.x, n.y, n.charge);
   for (const l of lanes) {
     stops.set(l.id, []);
     const cnt = l.pts.length / 2;
-    // Places and sites: attach at the closest sample of each separate visit.
-    for (const n of nodes) {
+    // Places: attach at the closest sample of each separate visit.
+    for (const n of places) {
       let best = -1;
       let bd = n.r;
       for (let i = 0; i < cnt; i++) {
@@ -159,6 +160,33 @@ export function buildGraph(sim: Sim): Graph {
       flush();
     }
   });
+
+  // Sites, generators and shelters stand beside one lane. Joined to every lane in reach they would let a robot jump
+  // from one to the next. The closest lane has it, as long as robots can get to that one.
+  const live = new Set<string>();
+  const open = sim.bases().map((b) => b.id);
+  const met = new Set(open);
+  while (open.length) {
+    const v = open.pop()!;
+    for (const l of lanes) {
+      const list = stops.get(l.id)!;
+      if (l.closed || live.has(l.id) || !list.some((a) => a.v === v)) continue;
+      live.add(l.id);
+      for (const a of list) if (!met.has(a.v)) met.add(a.v), open.push(a.v);
+    }
+  }
+  for (const n of sites) {
+    let best: { l: string; i: number; d: number; live: boolean } | null = null;
+    for (const l of lanes) {
+      const on = live.has(l.id);
+      if (best?.live && !on) continue;
+      for (let i = 0; i < l.pts.length / 2; i++) {
+        const d = Math.hypot(l.pts[2 * i] - n.x, l.pts[2 * i + 1] - n.y);
+        if (d < n.r && (!best || (on && !best.live) || d < best.d)) best = { l: l.id, i, d, live: on };
+      }
+    }
+    if (best) add(best.l, n.id, best.i);
+  }
 
   // Generators: the closest point of each lane inside coverage becomes a charging stop.
   for (const g of sim.s.structs) {

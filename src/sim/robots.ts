@@ -4,7 +4,7 @@ import { GOODS, kgOf } from './goods';
 import { stepCost } from './move';
 import { batteryCap, payload, ROBOTS } from './robotTypes';
 import { TICKS_PER_MIN } from './const';
-import { fits } from './centre';
+import { fits, noteTrip } from './centre';
 import { isBase } from './places';
 import type { Sim } from './sim';
 import { cellAt, Ground } from './terrain';
@@ -39,16 +39,23 @@ export function setCourse(sim: Sim, r: Robot, goal: string, load: number, reserv
   let p = findPath(sim, r, start!, goal, r.battery, load, opts);
   if (!p && reserve && !strict) p = findPath(sim, r, start!, goal, r.battery, load, { ...opts, reserve: 0 });
   if (!p) return false;
-  follow(sim, r, p);
+  follow(sim, r, p, goal);
   return true;
 }
 
 /** Turns a planned path into the robot's legs, splitting at charging stops. */
-function follow(sim: Sim, r: Robot, p: PathResult) {
+function follow(sim: Sim, r: Robot, p: PathResult, goal: string) {
   const cap = batteryCap(r);
   r.legs = p.legs.map((l) => ({ ...l }));
   r.stops = p.stops.map((s) => s.v);
   r.target = 0;
+  if (!r.legs.length && !r.stops.length) {
+    // Two stops on one spot of a lane: it is there already. Without this it would arrive at the wrong one for ever.
+    const j = r.job;
+    Object.assign(r, { at: goal, state: 'idle', waitSince: sim.min });
+    if (j && goal === (j.phase === 'toSrc' ? j.src : j.dst)) arrive(sim, r);
+    return;
+  }
   if (r.at && r.stops[0] === r.at) {
     r.stops.shift();
     if (r.battery < cap * 0.95) {
@@ -125,7 +132,7 @@ function sense(sim: Sim, r: Robot) {
     if (ambush(sim, r, cell, lane.step)) {
       r.state = 'down';
       r.timer = sim.rng.range(6, 12);
-      if (!r.cargo.length) r.job = null;
+      if (!r.cargo.length) r.job = r.job?.next ?? null;
       sim.recount();
       return;
     }
@@ -302,6 +309,13 @@ export function minuteRobots(sim: Sim) {
       continue;
     }
     if (r.state === 'stranded') {
+      // Out of power, and a charger has opened within reach since: that is all it needed.
+      if (/attery/.test(r.wait) && chargerOf(sim, r)) {
+        sim.log('good', `${r.name} is charging at ${sim.nameOf(chargerOf(sim, r)!.id)} and carries on by itself`, { ref: r.id });
+        Object.assign(r, { state: 'charge', wait: '', waitSince: now, target: batteryCap(r) * 0.95, rescuer: undefined });
+        queue.push(r);
+        continue;
+      }
       if (now - r.waitSince > 2160) liftHome(sim, r);
       continue;
     }
@@ -416,6 +430,16 @@ function idle(sim: Sim, r: Robot, now: number) {
       r.target = batteryCap(r);
       r.waitSince = now;
     } else r.wait = '';
+    return;
+  }
+  // Out at a site with nothing left to do there: top up if it can, then head for a base before long.
+  if (sim.chargeAt(r.at) > 0 && r.battery < batteryCap(r) * 0.9) {
+    r.state = 'charge';
+    r.target = batteryCap(r) * 0.95;
+    r.waitSince = now;
+  } else if (now - r.waitSince >= 20) {
+    r.waitSince = now;
+    sendHome(sim, r);
   }
 }
 
@@ -453,7 +477,7 @@ export function resume(sim: Sim, r: Robot): boolean {
     } else strand(sim, r, `No open route to ${sim.nameOf(goal)}`);
     return false;
   }
-  if (r.at === goal && !r.legs.length && r.state !== 'charge') arrive(sim, r);
+  if (r.job && r.at === goal && !r.legs.length && r.state !== 'charge' && r.state !== 'load' && r.state !== 'unload') arrive(sim, r);
   return true;
 }
 
@@ -614,7 +638,7 @@ function arrive(sim: Sim, r: Robot) {
   }
   const goal = j.phase === 'toSrc' ? j.src! : j.dst;
   const n = sim.node(goal);
-  if (!n || Math.hypot(n.x - r.x, n.y - r.y) > n.r + 1.5) {
+  if (!n || (r.at !== goal && Math.hypot(n.x - r.x, n.y - r.y) > n.r + 1.5)) {
     // Reached the end of an old lane rather than its goal.
     settle(sim, r);
     if (r.at || hop(sim, r)) resume(sim, r);
@@ -644,6 +668,7 @@ function finishTimer(sim: Sim, r: Robot) {
     r.state = 'move';
     // Robbed of everything, so there is nothing left to deliver.
     if (!r.job) sendHome(sim, r);
+    else if (r.job.phase === 'toSrc' && !r.cargo.length) resume(sim, r);
     if ((r.state as string) === 'move') sense(sim, r);
     return;
   }
@@ -663,10 +688,12 @@ function finishTimer(sim: Sim, r: Robot) {
       r.cargo.push({ good: it.good, qty: q });
     }
     j.items = r.cargo.map((c) => ({ ...c }));
+    noteTrip(sim, p, j.dst, r.cargo);
     r.state = 'idle';
     if (!r.cargo.length) {
       sim.log('warn', `${r.name} found nothing to load at ${p.name}`, { ref: r.id });
       r.job = null;
+      if (j.next) onward(sim, r, j.next);
       return;
     }
     j.phase = 'toDst';
@@ -697,5 +724,12 @@ function finishTimer(sim: Sim, r: Robot) {
   r.state = 'idle';
   r.waitSince = sim.min;
   sim.recount();
+  if (j.next && onward(sim, r, j.next)) return;
   if (!r.group) sendHome(sim, r);
+}
+/** Goes on to the load it was really sent for, after dropping off what it carried on the way there. */
+function onward(sim: Sim, r: Robot, job: Job): boolean {
+  const ok = giveJob(sim, r, { ...job, started: sim.min });
+  sim.recount();
+  return ok;
 }

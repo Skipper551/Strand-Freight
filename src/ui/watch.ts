@@ -56,7 +56,7 @@ export function watch(view: View) {
   const x = Math.max(0, Math.min(W - 1, Math.floor(game.cam.x)));
   const y = Math.max(0, Math.min(H - 1, Math.floor(game.cam.y)));
   ambience({
-    rain: view.rainPx[y * W + x],
+    rain: view.rainAt(x, y),
     bt: view.btPx[y * W + x],
     high: Math.min(1, s.terrain.h[y * W + x] / 900),
     near: Math.min(1, Math.max(0, (game.cam.z - 2) / 14)),

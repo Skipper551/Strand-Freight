@@ -3,7 +3,7 @@ import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
 import { alerts, offLane, type Act, type Alert } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
 import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, type Snap } from './sim/commands';
-import { pack, planTrip, rankSources, type TripPlan } from './sim/dispatch';
+import { alongs, pack, planBoth, planTrip, rankSources, type Along, type TripPlan } from './sim/dispatch';
 import { laneAccess, laneTrouble, surveyLine, surveyLegs, type Survey, type Trouble } from './sim/explain';
 import { GOODS, kgOf, type GoodId } from './sim/goods';
 import { laneGeo, resample } from './sim/lanes';
@@ -38,6 +38,8 @@ export interface Draft {
   order?: string;
   /** a lane was laid while this was open */
   laid?: boolean;
+  /** place that gets something on the way out, or nothing */
+  along?: string;
 }
 /** A lane being laid out: fixed waypoints, and the router's line between them. */
 export interface Stroke {
@@ -78,7 +80,7 @@ class Game {
   /** standing order with its controls open */
   openOrder = '';
   draft: Draft | null = null;
-  plan: TripPlan | null = null;
+  plan: (TripPlan & { first?: TripPlan }) | null = null;
   planSurvey: Survey | null = null;
   stroke: Stroke | null = null;
   strokeInfo: { survey: Survey; access: Record<RobotType, string>; type: RobotType; load: number; section: Section } | null = null;
@@ -239,7 +241,7 @@ class Game {
 
   /** Advances the fixed-step simulation by real time. Returns how far we are into the next tick. */
   advance(dt: number): number {
-    if (this.screen !== 'play' || this.speed === 0) return this.acc;
+    if (this.screen !== 'play' || this.speed === 0 || this.menu || this.help) return this.acc;
     this.acc += Math.min(dt, 0.1) * 10 * this.speed;
     const t0 = performance.now();
     while (this.acc >= 1) {
@@ -279,7 +281,7 @@ class Game {
     this.poke();
   }
   private makeRoom() {
-    if (innerWidth < 1360) this.tab = null;
+    if (innerWidth < 1400) this.tab = null;
   }
   toggleBuild() {
     const on = this.building || (this.tray() === 'build');
@@ -502,6 +504,7 @@ class Game {
     if (!d || id === d.dst) return;
     if (!this.sourcesFor(d.dst, d.good).some((p) => p.id === id)) return this.say(`${this.sim.nameOf(id)} has ${d.good ? `no ${GOODS[d.good].name.toLowerCase()}` : 'nothing it needs'} to spare`);
     d.src = id;
+    d.along = undefined;
     this.fit();
     this.replan();
     this.frame();
@@ -639,12 +642,40 @@ class Game {
     if (!d || !d.src || !d.robot) return;
     const r = this.sim.robot(d.robot);
     if (!r || !this.items().length) return;
-    this.plan = planTrip(this.sim, r, d.src, d.dst, this.items());
-    const to = this.plan.toDst;
+    this.plannedAt = this.sim.min;
+    // Something for the way out, when the robot has to walk to the load anyway.
+    this.extras = alongs(this.sim, r, d.src);
+    if (this.takesAlong && d.along === undefined) d.along = this.extras[0]?.dst;
+    const along = this.carry();
+    const plan: TripPlan & { first?: TripPlan } = along ? planBoth(this.sim, r, along, d.src, d.dst, this.items()) : planTrip(this.sim, r, d.src, d.dst, this.items());
+    this.plan = plan;
+    const to = plan.toDst;
     if (!to) return;
     const load = kgOf(this.items()) / payload(r);
     this.planSurvey = surveyLegs(this.sim, r, to.legs, load);
-    this.planSection = sectionOf(this.sim, r, spansOf(this.sim, to.legs), load, this.plan.toSrc?.battery ?? r.battery, to.stops);
+    this.planSection = sectionOf(this.sim, r, spansOf(this.sim, to.legs), load, plan.toSrc?.battery ?? plan.first?.left ?? r.battery, to.stops);
+  }
+  /** Loads the robot could carry on its way out, best first. */
+  extras: Along[] = [];
+  /** Whether the last choice was to take something along. It stays that way for the next load. */
+  private takesAlong = false;
+  private plannedAt = 0;
+  carry(): Along | undefined {
+    return this.draft?.along ? this.extras.find((a) => a.dst === this.draft!.along) : undefined;
+  }
+  setAlong(dst: string) {
+    this.draft!.along = dst;
+    this.takesAlong = !!dst;
+    this.replan();
+    this.poke();
+  }
+  /** Stock and batteries move on while the form is open, so the plan follows. */
+  keepUp() {
+    const d = this.draft;
+    if (!d || (this.sim.min - this.plannedAt < 6 && !(d.good && d.qty > this.maxQty()))) return;
+    this.fit();
+    this.replan();
+    this.plannedAt = this.sim.min;
   }
   /** True when no line of any kind joins the two ends yet. */
   needsLane() {
@@ -671,7 +702,7 @@ class Game {
     if (!d || !d.src || !d.robot || !this.plan) return;
     if (!this.plan.ok && !(force && this.plan.toDst)) return;
     const o = this.sim.s.orders.find((q) => q.id === d.order);
-    const err = sendHaul(this.sim, d.robot, d.src, d.dst, this.items(), o?.due);
+    const err = sendHaul(this.sim, d.robot, d.src, d.dst, this.items(), o?.due, this.carry());
     if (err) return this.say(err, 'bad');
     sfx('send');
     const r = this.sim.robot(d.robot)!;
@@ -1157,7 +1188,7 @@ class Game {
       this.cancelTool();
       this.building = false;
       this.sel = { kind: 'struct', id: s.id };
-      return this.say(at.lane ? 'Centre marked out. Haul the materials to it' : 'Centre marked out, but no lane reaches it. Lay one to it first', at.lane ? 'good' : undefined);
+      return this.say(at.lane ? (railSide(this.sim, s) ? 'Centre marked out. Track crews bring the materials, and robots can help' : 'Centre marked out. Send the materials to it') : 'Centre marked out, but no lane reaches it. Lay one to it first', at.lane ? 'good' : undefined);
     }
     if (this.tool !== 'generator' && this.tool !== 'shelter') return;
     const at = this.siteSpot(x, y);
