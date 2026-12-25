@@ -163,7 +163,7 @@ export function feed(sim: Sim, pts: number[], ends: boolean): Uint8Array {
   return on;
 }
 
-export const isStation = (p: Place) => p.joined && (p.kind === 'city' || p.kind === 'dc');
+export const isStation = (p: Place) => p.joined && (p.kind === 'city' || p.kind === 'dc' || p.bays > 0);
 
 /** What one end of a line took to build. */
 export const railNeed = (sim: Sim, l: RailLine, side: 0 | 1) => {
@@ -366,7 +366,7 @@ export function minuteTrains(sim: Sim) {
       t.wait = go ? '' : `${Math.round(share * 100)}% loaded, leaves in ${Math.max(1, Math.round((t.nextAt - sim.min) / 60))}h`;
     } else {
       go = waited >= 20 && (share >= 0.8 || (waited >= 90 && waiting(sim, to, t.at) > TRAIN_KG * 0.5) || (waited >= 60 && urgent(sim, t, to)) || (waited >= 240 && share >= 0.25) || (waited >= 720 && share > 0.05));
-      t.wait = go ? '' : `Waiting to fill up, ${Math.round(share * 100)}% loaded`;
+      t.wait = go ? '' : share >= 0.8 ? 'Loaded, and about to leave' : `Waiting to fill up, ${Math.round(share * 100)}% loaded`;
     }
     if (!go) continue;
     const ahead = sim.s.trains.find((o) => o !== t && o.line === t.line && o.state === 'run' && o.dir === (to === l.b ? 1 : -1) && Math.abs(o.s - (to === l.b ? 0 : l.pts.length / 2 - 1)) * l.step < APART * 2);

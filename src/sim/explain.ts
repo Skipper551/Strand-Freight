@@ -196,6 +196,25 @@ export function blockedLane(sim: Sim, id: string): Lane | null {
   return [...near, ...sim.s.lanes.filter((l) => !l.retired && !near.includes(l))].find((l) => laneTrouble(sim, l)?.kind === 'block') ?? null;
 }
 
+/** Whether robots could get past the trouble on a lane by other lanes. */
+export function hasBypass(sim: Sim, l: Lane): boolean {
+  const t = laneTrouble(sim, l);
+  const stops = sim.graph().stops.get(l.id) ?? [];
+  if (!t) return true;
+  const seen = new Set(stops.filter((s) => s.i <= t.from).map((s) => s.v));
+  const goal = new Set(stops.filter((s) => s.i >= t.to).map((s) => s.v));
+  const todo = [...seen];
+  while (todo.length) {
+    const v = todo.pop()!;
+    if (goal.has(v)) return true;
+    for (const e of sim.graph().verts.get(v)?.edges ?? []) {
+      const n = e.a === v ? e.b : e.a;
+      if (e.lane !== l.id && !seen.has(n)) seen.add(n), todo.push(n);
+    }
+  }
+  return false;
+}
+
 /** The busiest lane past a camp. */
 export function campLane(sim: Sim, c: { x: number; y: number }): Lane | null {
   let best: Lane | null = null;

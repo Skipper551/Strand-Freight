@@ -27,7 +27,8 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
   first (decisions 74 on). Done: the opening view, alerts and stock strip; expansions and promises (src/sim/growth.ts,
   src/ui/growth.tsx); needs that keep rising; smaller trains; reasons for idle groups (src/sim/crew.ts); night and towns
   that light up (src/render/towns.ts); a choice of ways when laying a lane (src/sim/ways.ts).
-  Still to do: one fresh playtest of all of it, and fixing what it finds.
+  Playtested by a second fresh agent, its ten findings fixed (decisions 89 to 97). Nothing is left on the list.
+  Nobody has judged the sound by ear, the frame rate on a real graphics card, or trackpad gestures.
 - Leave these as they are, the review said: the send form's figures and reasons, plain explanations with a fix button,
   relief and contours, the gold, ice and coral rules, the exact forecast, the joining moment, one-click routing as the
   default, and the bot saying why.

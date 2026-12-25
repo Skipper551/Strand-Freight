@@ -215,7 +215,7 @@ function RailEnds() {
   return (
     <p class="ends">
       {g.sim.s.places
-        .filter((p) => isStation(p) && p.id !== g.stroke!.from.node)
+        .filter((p) => isStation(p) && p.id !== g.stroke!.from.node && !g.sim.s.rails.some((l) => [l.a, l.b].includes(p.id) && [l.a, l.b].includes(g.stroke!.from.node!)))
         .slice(0, 4)
         .map((p) => (
           <button key={p.id} onClick={() => g.railTo(p.id)}>

@@ -2,11 +2,11 @@ import { describe, expect, test } from 'vitest';
 import { drawLane, newGame, run } from '../scripts/botlib';
 import { alerts } from '../src/sim/alerts';
 import { addGroup, addStanding } from '../src/sim/commands';
-import { reaches, slack, takeUp } from '../src/sim/crew';
-import { output, usage } from '../src/sim/economy';
+import { backlog, reaches, slack, takeUp } from '../src/sim/crew';
+import { deliverTo, economyTick, output, trustTop, usage } from '../src/sim/economy';
 import { flowOf, verdict } from '../src/sim/flow';
 import { GOOD_IDS, type GoodId, type Stock } from '../src/sim/goods';
-import { accept, type AskKind, ASKS, behind, cannotExpand, dropPlan, expand, EXPANSIONS, expansionCost, gainOf, HALL_ROOM, promised, remedies } from '../src/sim/growth';
+import { accept, type AskKind, ASKS, behind, cannotExpand, dropPlan, expand, EXPANSIONS, expansionCost, gainOf, HALL_ROOM, planComing, promised, remedies } from '../src/sim/growth';
 import { defOf, isBase, PLACE_DEFS } from '../src/sim/places';
 import { deserialize, serialize } from '../src/sim/save';
 import type { Sim } from '../src/sim/sim';
@@ -204,4 +204,102 @@ describe('a group with too little to do', () => {
     expect(reaches(sim, 'light', 'p0').n).toBe(1);
     expect(p.joined).toBe(true);
   });
+});
+
+describe('a hungry town and a promise', () => {
+  test('half of each delivery goes to the works, even when people would eat all of it', () => {
+    const sim = all();
+    const p = offer(sim, 'cairn', 'watch');
+    sim.s.asks![0].need = { provisions: 100 };
+    p.stock.provisions = 0;
+    accept(sim, 'a1');
+    deliverTo(sim, p, [{ good: 'provisions', qty: 20 }], 1, 'x');
+    expect(p.plan!.got.provisions).toBe(10);
+    expect(p.stock.provisions).toBe(10);
+    // It never takes more than it needs.
+    p.plan!.got.provisions = 97;
+    deliverTo(sim, p, [{ good: 'provisions', qty: 20 }], 1, 'x');
+    expect(p.plan!.got.provisions).toBe(100);
+    expect(p.stock.provisions).toBe(27);
+  });
+  test('nothing counts as coming that people will eat first', () => {
+    const sim = all();
+    const p = offer(sim, 'cairn', 'watch');
+    sim.s.asks![0].need = { provisions: 100 };
+    p.stock.provisions = 0;
+    accept(sim, 'a1');
+    p.plan!.got = {};
+    const r = sim.s.robots[0];
+    r.job = { kind: 'haul', src: sim.s.places[0].id, dst: p.id, items: [], phase: 'toDst', due: 1e9, started: 0 };
+    r.cargo = [{ good: 'provisions', qty: 30 }];
+    sim.recount();
+    expect(sim.due(p.id, 'provisions')).toBe(30);
+    expect(planComing(sim, p, 'provisions')).toBe(15);
+    p.stock.provisions = 500;
+    expect(planComing(sim, p, 'provisions')).toBe(30);
+  });
+});
+
+describe('what a place thinks of you', () => {
+  test('goes down while it goes short, whatever is delivered', () => {
+    const sim = all();
+    const p = at(sim, 'kiln');
+    p.trust = 100;
+    for (let i = 0; i < 6 * 24 * 3; i++) {
+      for (const g of Object.keys(defOf(p.key).uses) as GoodId[]) p.stock[g] = 0;
+      economyTick(sim, 10);
+      deliverTo(sim, p, [{ good: 'textiles', qty: 6 }], 1, 'x');
+    }
+    expect(p.sat).toBeLessThan(0.5);
+    expect(trustTop(p)).toBeLessThan(55);
+    expect(p.trust).toBeLessThan(90);
+  });
+  test('a broken promise holds it down for two days', () => {
+    const sim = all();
+    const p = offer(sim, 'kiln', 'quarter');
+    p.sat = 1;
+    accept(sim, 'a1');
+    dropPlan(sim, p.id);
+    expect(trustTop(p)).toBe(85);
+    sim.s.tick += 2.1 * 14400;
+    economyTick(sim, 10);
+    p.sat = 1;
+    expect(trustTop(p)).toBe(100);
+  });
+  test('days without anyone going short are counted, and start again', () => {
+    const sim = all();
+    sim.s.milestones.all = 1;
+    const fill = () => {
+      for (const p of sim.s.places) for (const g of Object.keys(defOf(p.key).uses) as GoodId[]) (p.stock[g] = 9000), (p.fill[g] = 1);
+    };
+    for (let i = 0; i < 144; i++) fill(), economyTick(sim, 10);
+    expect(sim.s.stats.run!.days).toBeCloseTo(1, 1);
+    const p = at(sim, 'kiln');
+    for (const g of Object.keys(defOf(p.key).uses) as GoodId[]) (p.stock[g] = 0), (p.fill[g] = 0.35);
+    economyTick(sim, 10);
+    expect(sim.s.stats.run!.days).toBe(0);
+    expect(sim.s.stats.run!.best).toBeCloseTo(1, 1);
+  });
+});
+
+test('idle robots are only sent where loads lie waiting', () => {
+  const sim = all();
+  drawLane(sim, sim.s.places[0], at(sim, 'tallow'), 'light');
+  const [a, b] = [addGroup(sim, 'One'), addGroup(sim, 'Two')];
+  const [x, y] = [sim.s.places[0].id, at(sim, 'tallow').id];
+  while (sim.s.robots.length < 9) sim.spawnRobot('light', x);
+  sim.s.robots.forEach((r, i) => (r.group = i < 8 ? a.id : b.id));
+  addStanding(sim, x, y, b.id);
+  // The one robot of the other group is busy, but both ends are full: there is nothing to go there for.
+  sim.s.robots[8].job = { kind: 'move', dst: y, items: [], phase: 'toDst', due: 1e9, started: 0 };
+  const uses = (k: string) => Object.keys(defOf(k).uses) as GoodId[];
+  for (const k of ['harrow', 'tallow']) for (const g of uses(k)) at(sim, k).stock[g] = 5000;
+  expect(backlog(sim, b, sim.s.robots[0])).toBe(0);
+  expect(slack(sim, a)!.act).toBeUndefined();
+  for (const g of uses('tallow')) at(sim, 'tallow').stock[g] = 0;
+  const n = backlog(sim, b, sim.s.robots[0]);
+  expect(n).toBeGreaterThan(2);
+  const act = slack(sim, a)!.act!;
+  expect(act.to).toBe(b);
+  expect(act.robots.length).toBeLessThanOrEqual(Math.max(8, n));
 });

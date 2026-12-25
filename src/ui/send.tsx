@@ -304,7 +304,7 @@ export function LaneTray() {
         </div>
         <Close f={() => g.cancelTool()} />
       </header>
-      {!i && <p class="big">{edit ? 'Click the lane where the change should begin.' : 'Click a place or a lane to start from, then where it should go. The route finds its own way, and points you click in between steer it.'}</p>}
+      {!i && <p class="big">{g.stroke ? (edit ? 'Now click points around the trouble, and then the lane again where it should rejoin.' : 'Now point at the place or lane it should lead to. Points you click on the way steer it.') : edit ? 'Click the lane where the change should begin.' : 'Click a place or a lane to start from, then where it should go. The route finds its own way, and points you click in between steer it.'}</p>}
       {i && (
         <div class="cols two">
           <div class="c2">
@@ -322,7 +322,8 @@ export function LaneTray() {
           </div>
           <div class="c3">
             <Access acc={i.access} />
-            {g.leaves > 0.15 && <p class="dimt bad">The old stretch has {g.leaves.toFixed(1)} km of road. The new one will not use it.</p>}
+            {g.shutOut().length > 0 && <p class="dimt bad">{g.shutOut().map((k) => `${ROBOTS[k].name}s`).join(' and ')} use this lane now, and could not take the new one.</p>}
+            {g.leaves > 0.15 && <p class="dimt bad">It leaves {g.leaves.toFixed(1)} km of road behind.</p>}
             {g.rejoin && (
               <button class="go big" disabled={!g.stroke?.aim?.path && !g.stroke?.legs.length} onClick={() => g.takeDetour()}>
                 Use this way <Key k="Enter" />

@@ -400,7 +400,7 @@ export interface State {
   trains: Train[];
   wild: Wild;
   log: LogEntry[];
-  stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[]; asks?: { done: number; failed: number; last?: { node: string; what: string; ok: boolean } } };
+  stats: { delivered: number; lost: number; kgkm: number; late: number; onTime: number; falls: number; days: DayStat[]; asks?: { done: number; failed: number; last?: { node: string; what: string; ok: boolean } }; run?: { days: number; best: number } };
   /** what places are asking for, two at a time */
   asks?: Ask[];
   nextAsk?: number;

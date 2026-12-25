@@ -1,6 +1,6 @@
 import { amount, type GoodId, type Stock } from './goods';
 import { centreTick, stow } from './centre';
-import { planTick, RISE, thriftOf, workMul } from './growth';
+import { planCut, planTick, RISE, thriftOf, workMul } from './growth';
 import { defOf, type PlaceDef } from './places';
 import { assemble } from './commands';
 import { DAY, type Sim } from './sim';
@@ -47,6 +47,26 @@ export const usage = (p: Place, g: GoodId) => (def(p).uses[g] ?? 0) * bulk(p) * 
 export const storeCap = (p: Place, g: GoodId) =>
   Math.max(40, (def(p).makes[g] ?? 0) * workMul(p, g) * bulk(p) * 3, usage(p, g) * 3.5);
 
+/**
+ * The most a connected place can think of you. Everything it needs brings that to 100. Every point it goes short takes
+ * it down, and so does a promise that was broken, for as long as people talk about it.
+ */
+export function trustTop(p: Place): number {
+  if (!p.joined || p.dc) return 100;
+  const short = Math.max(0, 0.9 - p.sat);
+  return Math.max(35, 100 - short * 125 - (p.effects.some((e) => e.kind === 'broken') ? 15 : 0));
+}
+/** Every place at or above this share of its needs counts as well supplied. */
+export const WELL = 0.8;
+/** Keeps count of how long nobody has gone short, once everyone is connected. */
+function keepRun(sim: Sim, dt: number) {
+  const s = sim.s;
+  if (!s.milestones.all) return;
+  const run = (s.stats.run ??= { days: 0, best: 0 });
+  if (s.places.some((p) => !p.dc && p.sat < WELL)) run.days = 0;
+  else run.best = Math.max(run.best, (run.days += dt));
+}
+
 export function economyTick(sim: Sim, minutes: number) {
   const dt = minutes / DAY;
   const s = sim.s;
@@ -91,8 +111,9 @@ export function economyTick(sim: Sim, minutes: number) {
       const push = (p.sat - 0.58) / 0.42;
       const rate = push > 0 ? 0.13 * push * (0.35 + 0.65 * (p.trust / 100)) * Math.max(0, 1 - p.size / max) * 1.6 : 0.05 * push;
       p.size = Math.min(Math.max(max, p.size), Math.max(0.7, p.size + p.size * rate * dt));
-      // Goodwill fades in a place that keeps going short.
-      if (p.sat < 0.5) p.trust = Math.max(10, p.trust - 2 * dt);
+      // Goodwill fades in a place that keeps going short, however many robots call there.
+      const top = trustTop(p);
+      if (p.trust > top) p.trust = Math.max(top, p.trust - (6 + 0.4 * (p.trust - top)) * dt);
       p.docks = (p.kind === 'city' ? 6 : 3) + Math.floor((p.size - 1) * (p.kind === 'city' ? 2.5 : 1.5));
       if (p.kind === 'city') {
         p.bays = 6 + Math.floor((p.size - 1) * 4);
@@ -110,6 +131,7 @@ export function economyTick(sim: Sim, minutes: number) {
     }
   }
   for (const p of s.places) if (p.auto && p.joined && !p.yard.length) assemble(sim, p.id, p.auto.type, p.auto.group);
+  if (minutes) keepRun(sim, dt);
   postOrders(sim);
 }
 
@@ -158,13 +180,14 @@ const filledUp = (o: Order) => o.qty - o.done <= Math.floor(o.qty * 0.2);
 /** Trust a delivery would earn if it arrived now, in good shape. */
 export function trustGain(sim: Sim, p: Place, items: Item[]): number {
   let t = p.trust;
+  const top = trustTop(p);
   for (const it of items) {
     const wanted = Math.max(0, sim.target(p, it.good) * 1.1 - (p.stock[it.good] ?? 0));
     const o = sim.s.orders.find((q) => q.node === p.id && q.good === it.good);
     const on = o ? Math.min(it.qty, o.qty - o.done) : 0;
     const ref = (p.kind === 'city' ? 14 : 7) * Math.sqrt(p.size);
     const useful = on + 0.35 * Math.min(it.qty - on, Math.max(0, wanted - on));
-    t = Math.min(100, t + 5 * Math.min(1.6, useful / ref) * Math.max(0, 1.05 - t / 100) * (o?.late ? 0.35 : 1));
+    t += Math.max(0, Math.min(top - t, 5 * Math.min(1.6, useful / ref) * Math.max(0, 1.05 - t / 100) * (o?.late ? 0.35 : 1)));
   }
   return t - p.trust;
 }
@@ -187,7 +210,7 @@ export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, ca
   for (const it of items) {
     const good = Math.round(it.qty * Math.max(0, quality));
     const wanted = Math.max(0, sim.target(p, it.good) * 1.1 - (p.stock[it.good] ?? 0));
-    p.stock[it.good] = (p.stock[it.good] ?? 0) + good;
+    p.stock[it.good] = (p.stock[it.good] ?? 0) + good - (p.plan ? planCut(p, it.good, good) : 0);
     p.received += good;
     s.stats.delivered += good;
     let left = good;
@@ -210,7 +233,7 @@ export function deliverTo(sim: Sim, p: Place, items: Item[], quality: number, ca
     const ref = (p.kind === 'city' ? 14 : 7) * Math.sqrt(p.size);
     const useful = onOrder + 0.35 * Math.min(left, Math.max(0, wanted - onOrder));
     const gain = 5 * Math.min(1.6, useful / ref) * Math.max(0, 1.05 - p.trust / 100) * (late ? 0.35 : 1) * quality;
-    p.trust = Math.min(100, p.trust + gain);
+    p.trust += Math.max(0, Math.min(trustTop(p) - p.trust, gain));
     if (quality < 0.75) p.trust = Math.max(5, p.trust - 5 * (0.75 - quality) * Math.min(1.5, it.qty / ref));
   }
   s.orders = s.orders.filter((o) => o.done < o.qty);

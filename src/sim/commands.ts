@@ -80,6 +80,17 @@ export function spliceLane(sim: Sim, id: string, raw: { x: number; y: number }[]
   return l;
 }
 
+/** Puts a lane back the way it was, in place of whatever it was changed into. */
+export function restoreLane(sim: Sim, was: Lane, now?: string): Lane {
+  const n = now ? sim.lane(now) : null;
+  if (n) n.retired = true;
+  const l: Lane = { ...was, pts: [...was.pts], id: sim.id('l'), retired: false };
+  sim.s.lanes.push(l);
+  sim.refresh();
+  rerouteAll(sim);
+  return l;
+}
+
 export function closeLane(sim: Sim, id: string, closed: boolean) {
   const l = sim.lane(id);
   if (!l) return;

@@ -13,6 +13,9 @@ let cap = 0;
 let kept = 0;
 let offers = '';
 let hauled = 0;
+/** Whole days in a row with everyone well supplied, and the ones worth stopping for. */
+let run = 0;
+const RUNS = [3, 7, 14, 30, 60, 100];
 let had = new Map<string, [number, number]>();
 const last: Partial<Record<Sfx, number>> = {};
 /** At high speed news comes thick and fast, so each kind of sound has a shortest gap. */
@@ -37,6 +40,7 @@ export function watch(view: View) {
     cap = s.fleetCap();
     kept = tally();
     hauled = s.s.stats.delivered;
+    run = Math.floor(s.s.stats.run?.days ?? 0);
     offers = s.s.asks?.[0]?.id ?? '';
     had = new Map(s.s.places.map((p) => [p.id, [p.trust, p.received]]));
     return;
@@ -49,6 +53,12 @@ export function watch(view: View) {
     else if (l.kind === 'good' && k !== 'warn') k = / is running| opened| is open| is finished| has expanded/.test(l.text) ? 'built' : (k ?? 'good');
   }
   seen = s.min;
+  const days = Math.floor(s.s.stats.run?.days ?? 0);
+  if (days > run && RUNS.includes(days)) {
+    game.tell(`${days} days without anyone going short`, days === (s.s.stats.run!.best | 0) ? 'The longest run so far' : `The longest run so far is ${s.s.stats.run!.best.toFixed(1)} days`);
+    k = 'good';
+  }
+  run = days;
   if (on.length > joined) {
     // The latest one to join is where the light starts.
     const p = on.reduce((a, b) => ((s.s.milestones[b.key] ?? 0) >= (s.s.milestones[a.key] ?? 0) ? b : a));

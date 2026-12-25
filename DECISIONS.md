@@ -185,6 +185,32 @@ its list, most important first.
 88. **The bot goes for two places at once when six robots or more are free,** and will go further for the only maker of a
     good. All places now join by day 11 to 14 instead of 12 to 21.
 
-Measured with the bot over 24 to 28 days, seeds 1, 3 and 7: all places join between day 12 and 21, 0 to 4 of 140 robots
-stand idle, and 7 or 8 promises are kept with 0 or 1 missed. Left alone from day 16, one town is below 80% supplied two
-days later. A mixed fleet delivers 57 to 96% more on day 24 than a fleet of any single type.
+A second fresh agent played the rework from a new game to day 3, and a late one from day 19 to 25. What it found, fixed:
+
+89. **A suggested way around a camp must suit every kind of robot that uses the lane.** One shut Drovers out of the only
+    road to a city. If there is no such way the game says so. Changing or removing a lane can be undone from the bottom
+    line, and the panel names who would be shut out.
+90. **Half of every delivery goes to the works at a place that lives from hand to mouth.** Its people used to eat all of
+    it, so a promise stood at 239 of 362 provisions for three days, marked "coming", and failed. The same save now keeps
+    it. "Coming" counts only what the works will really get.
+91. **Trust cannot pass what supply allows.** Below 90% supplied it sinks, to 50 at half supplied, however many robots
+    call. A broken promise takes 15 off that for two days. It used to be back within hours.
+92. **A good that is short says where it lies.** When a pile sits in one place and another has under a day left, the
+    panel offers the order between them, or puts the one there is first. A fire or failed harvest is named as the cause,
+    with who will not last until it is over, and building more is not advised because of one.
+93. **Idle robots are only moved to where loads lie waiting,** counted in loads, so two groups no longer pass them to and
+    fro.
+94. **Alerts of one colour are ordered by what matters:** a promise in its last twelve hours, then provisions, then
+    medicine. "Take the safest routes" is only advised where other lanes lead past the camp.
+95. **The bottom line has a goal to the end:** the promise that runs, who is below 80% supplied, or for how many days
+    nobody has gone short. The longest run is kept, and 3, 7, 14, 30, 60 and 100 days get a moment.
+96. **A settlement that has become a base can have track.**
+97. **Opening a lane or track panel moves the map** so that no place lies under it. Tab belongs to the lane in hand.
+
+Needs still rise by a tenth a day. Steeper rises were tried (0.14 and 0.18) and brought the squeeze about two days
+sooner, but shortages now cost trust, which is a better answer to "the stakes are soft" than more of them.
+
+Measured with the bot over 28 days, seeds 1, 3 and 7: all places join by day 10 to 14, 0 to 4 of about 100 to 140 robots
+stand idle from day 12, and 6 to 9 promises are kept with 0 or 1 missed. By day 28 the worst place is 73 to 95% supplied, and trust there
+81 to 100. Left alone from day 15, the first town drops below 90% after about eight days. A mixed fleet, measured before
+decisions 87 to 97, delivered 57 to 96% more on day 24 than a fleet of any single type.

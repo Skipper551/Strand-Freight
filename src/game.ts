@@ -2,7 +2,7 @@ import { FIRST, placeCentre } from './sim/centre';
 import { bridgeAt, pave, planBridge, planPave, type Part } from './sim/build';
 import { alerts, offLane, type Act, type Alert } from './sim/alerts';
 import { addRail, railSide, isStation, planRail, railBed, railCost, type RailPlan } from './sim/rail';
-import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeStanding, rescue, sendHaul, snapTo, spliceLane, standingOpen, staff, type Snap } from './sim/commands';
+import { addGroup, addLane, addStanding, buildAt, KNOWN_AT, knows, removeLane, removeStanding, rescue, restoreLane, sendHaul, snapTo, spliceLane, standingOpen, staff, type Snap } from './sim/commands';
 import { Builder, setBot } from './sim/bot';
 import { alongs, pack, planBoth, planTrip, rankSources, type Along, type TripPlan } from './sim/dispatch';
 import { laneAccess, laneTrouble, surveyLine, surveySpans, type Survey, type Trouble } from './sim/explain';
@@ -123,7 +123,7 @@ class Game {
   picked = new Set<string>();
   /** good whose expansion a place's panel should open on */
   expandFor: GoodId | null = null;
-  toast: { text: string; tone: 'info' | 'bad' | 'good'; at: number } | null = null;
+  toast: { text: string; tone: 'info' | 'bad' | 'good'; at: number; back?: () => void } | null = null;
   help = false;
   menu = false;
   sound = true;
@@ -293,8 +293,9 @@ class Game {
     this.poke();
   }
 
-  say(text: string, tone: 'info' | 'bad' | 'good' = 'info') {
-    this.toast = { text, tone, at: performance.now() };
+  /** One line at the bottom. With `back` it stays longer and offers to undo what was just done. */
+  say(text: string, tone: 'info' | 'bad' | 'good' = 'info', back?: () => void) {
+    this.toast = { text, tone, at: performance.now(), back };
     if (tone === 'bad') sfx('deny');
     this.poke();
   }
@@ -422,6 +423,21 @@ class Game {
     const dy = Math.min(0, sy - f.y0 - room) + Math.max(0, sy - f.y1 + room);
     if (dx || dy) this.camTo = { x: x + dx / z, y: y + dy / z };
   }
+  /** Brings places out from under a panel that has just opened, so that a lane can end there. */
+  private uncover() {
+    const f = this.free();
+    const { x, y, z } = this.camTo ? { ...this.cam, ...this.camTo } : this.cam;
+    const at = (p: Pt) => [(p.x - x) * z + innerWidth / 2, (p.y - y) * z + innerHeight / 2];
+    const seen = this.sim.s.places.filter((p) => {
+      const [sx, sy] = at(p);
+      return sx > f.x0 && sx < f.x1 && sy > 48 && sy < innerHeight - 40;
+    });
+    const low = Math.max(0, ...seen.map((p) => at(p)[1] + 44 - f.y1));
+    if (!low) return;
+    // Moving the map is enough as long as nothing leaves at the top. Otherwise it takes a step back as well.
+    if (seen.every((p) => at(p)[1] - low > f.y0 + 30)) this.camTo = { x, y: y + low / z, z };
+    else this.show(seen, z, 46);
+  }
   /** Goes to the next thing that needs attention. */
   private lastSignal = '';
   nextSignal() {
@@ -481,6 +497,14 @@ class Game {
         this.ordersOf = null;
         this.sel = null;
         return this.poke();
+      case 'order':
+        return this.openStanding(a.id!, a.to!, a.good!);
+      case 'first': {
+        const o = sim.s.standing.find((q) => q.id === a.id);
+        if (!o) return;
+        (o.priority = 3), (o.level = 1), (o.paused = false);
+        return this.say(`${sim.nameOf(o.a)} to ${sim.nameOf(o.b)} goes first now`, 'good');
+      }
       case 'crews':
       case 'routine':
         this.tab = 'routine';
@@ -533,10 +557,11 @@ class Game {
     const ends = t && this.wayAround(l, t);
     if (t && !ends) {
       this.select({ kind: 'lane', id }, true);
-      return this.say(t.kind === 'mule' ? 'Robots have no way around that camp from here. Try a second lane by another valley' : 'No robot can get around that stretch from here. Lay another lane to it instead', 'bad');
+      return this.say(t.kind === 'mule' ? 'No way around is open to every robot that uses this lane. Lay a second lane past the camp instead' : 'No robot can get around that stretch from here. Lay another lane to it instead', 'bad');
     }
     this.sel = null;
     this.beginEdit(id);
+    if (ends && ends[2] !== this.laneType) (this.lent = this.laneType), (this.laneType = ends[2]);
     if (!ends) return this.show(this.linePts(l.pts), 8);
     const [a, b] = ends;
     this.startAt({ node: null, lane: id, ...a });
@@ -545,31 +570,52 @@ class Game {
     this.aimAt(b.x, b.y);
     this.poke();
   }
-  /** Two points of a lane with a way between them that keeps clear of the trouble, closest first. */
-  private wayAround(l: Lane, t: Trouble): [Pt, Pt] | null {
+  /** Kinds of robot the player owns that can use a lane from end to end. */
+  private usersOf(l: Lane): RobotType[] {
+    const acc = laneAccess(this.sim, l);
+    return ROBOT_TYPES.filter((k) => !acc[k] && this.sim.s.robots.some((r) => r.type === k));
+  }
+  /**
+   * Two points of a lane with a way between them that keeps clear of the trouble, closest first, and the robot to route
+   * it for. Whoever can use the lane now must still be able to afterwards.
+   */
+  private wayAround(l: Lane, t: Trouble): [Pt, Pt, RobotType] | null {
+    const keep = this.usersOf(l);
+    if (t.kind === 'block' || !keep.length) keep.push(this.laneType);
+    // What the pickiest of them can use will often do for the rest, so it is tried first.
+    for (const k of [...ROBOT_TYPES].reverse()) {
+      if (!keep.includes(k)) continue;
+      const way = this.wayFor(l, t, k, keep);
+      if (way) return way;
+    }
+    return null;
+  }
+  private wayFor(l: Lane, t: Trouble, type: RobotType, keep: RobotType[]): [Pt, Pt, RobotType] | null {
     const sim = this.sim;
     const n = l.pts.length / 2;
     const pt = (i: number) => ({ x: l.pts[2 * i], y: l.pts[2 * i + 1] });
     const risk = (cells: number[]) => cells.reduce((a, c) => a + sim.muleAt(c), 0);
     const was = risk([...sim.geo(l).cell.slice(t.from, t.to + 1)]) * l.step;
     let last = '';
+    const cost = robotCost(sim, type);
     let best: { ends: [Pt, Pt]; risk: number } | null = null;
     for (const pad of [10, 24, 45, 80]) {
       const [i, j] = [Math.max(0, t.from - pad), Math.min(n - 1, t.to + pad)];
       if (last === `${i}/${j}`) break;
       last = `${i}/${j}`;
-      const way = routeThrough(sim, [pt(i), pt(j)], this.cost());
+      const way = routeThrough(sim, [pt(i), pt(j)], cost);
       if (!way || way.length < 2) continue;
-      const line = resample(smoothRoute(sim, way, this.cost()), 3);
-      if (laneAccess(sim, line)[this.laneType]) continue;
-      if (t.kind !== 'mule') return [pt(i), pt(j)];
+      const line = resample(smoothRoute(sim, way, cost), 3);
+      const acc = laneAccess(sim, line);
+      if (keep.some((k) => acc[k])) continue;
+      if (t.kind !== 'mule') return [pt(i), pt(j), type];
       // The first way that keeps well clear will do. Failing that, the one that goes least near them.
       const now = risk([...laneGeo(sim.terrain, line).cell]) * line.step;
       if (now < (best?.risk ?? was * 0.5)) best = { ends: [pt(i), pt(j)], risk: now };
       if (now < was * 0.08) break;
     }
     if (best && best.risk >= was * 0.08) this.say('This way still passes the edge of their ground. Click further out to keep clear of it');
-    return best?.ends ?? null;
+    return best && [...best.ends, type];
   }
   private linePts(pts: number[]): Pt[] {
     const out: Pt[] = [];
@@ -883,7 +929,15 @@ class Game {
     const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
     return r?.type ?? this.laneType;
   }
+  /** the player's own choice, while a suggested way is planned for another robot */
+  private lent: RobotType | null = null;
+  /** Kinds of robot that use the lane being changed and could not use it afterwards. */
+  shutOut(): RobotType[] {
+    const l = this.tool === 'edit' ? this.sim.lane(this.editLane!) : null;
+    return l && this.strokeInfo ? this.usersOf(l).filter((k) => this.strokeInfo!.access[k]) : [];
+  }
   setLaneType(t: RobotType) {
+    this.lent = null;
     this.laneType = t;
     this.reroute();
   }
@@ -1002,6 +1056,7 @@ class Game {
     if (t === 'draw') return this.beginDraw();
     if (t === 'rail' && this.sim.s.places.filter(isStation).length < 2) return this.say('Track runs between two bases. Connect a second city or build a distribution centre first');
     this.tool = t;
+    if (t === 'rail') this.uncover();
     this.poke();
   }
   beginDraw() {
@@ -1014,6 +1069,7 @@ class Game {
     // With an order open the start is known, so the first click can already be the destination.
     const src = this.draft?.src ? this.sim.node(this.draft.src) : null;
     if (src) this.startAt({ node: src.id, lane: null, x: src.x, y: src.y });
+    else this.uncover();
     this.poke();
   }
   beginEdit(lane: string) {
@@ -1036,6 +1092,8 @@ class Game {
     this.bridgePick = null;
     this.editLane = null;
     this.rejoin = null;
+    if (this.lent) this.laneType = this.lent;
+    this.lent = null;
     this.sender = '';
     this.poke();
   }
@@ -1251,7 +1309,7 @@ class Game {
       return this.poke();
     }
     const { r, kit, load } = this.walker();
-    this.measureLoss();
+    this.measureLoss(line);
     const end = line.pts.length / 2 - 1;
     this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load, section: sectionOf(this.sim, kit, [{ ...line, a: 0, b: end }], load, r?.battery ?? batteryCap(kit)) };
     this.poke();
@@ -1263,7 +1321,7 @@ class Game {
   }
   /** Kilometres of road a change to a lane would leave behind. */
   leaves = 0;
-  private measureLoss() {
+  private measureLoss(line: Pick<Lane, 'pts' | 'step'>) {
     this.leaves = 0;
     const s = this.stroke;
     const l = this.tool === 'edit' ? this.sim.lane(this.editLane!) : null;
@@ -1280,7 +1338,10 @@ class Game {
     };
     const [a, b] = [at(s.from), at(end)].sort((p, q) => p - q);
     const cell = this.sim.geo(l).cell;
-    for (let i = a; i < b; i++) if (this.sim.road[cell[i]] > 0) this.leaves += l.step / 10;
+    // Road that the new line runs along as well is not lost.
+    const still = new Set<number>();
+    for (const c of laneGeo(this.sim.terrain, line).cell) for (const d of [0, 1, -1, W, -W]) still.add(c + d);
+    for (let i = a; i < b; i++) if (this.sim.road[cell[i]] > 0 && !still.has(cell[i])) this.leaves += l.step / 10;
   }
   private finishLane(ready?: Pt[]) {
     const s = this.stroke!;
@@ -1311,11 +1372,16 @@ class Game {
         }
         return b;
       };
+      const out = this.shutOut().map((k) => `${ROBOTS[k].name}s`);
+      const was = { ...l, pts: [...l.pts] };
       const n = spliceLane(sim, l.id, line, idx(s.from), idx(end));
       this.cancelTool();
-      if (n) this.sel = { kind: 'lane', id: n.id };
+      if (!n) return;
+      this.sel = { kind: 'lane', id: n.id };
       sfx('lane');
-      this.say('Lane changed. Robots will follow the new line', 'good');
+      const back = () => this.putBack(was, n.id);
+      if (out.length) this.say(`Lane changed, but ${out.join(' and ')} cannot use it any more`, 'bad', back);
+      else this.say('Lane changed. Robots will follow the new line', 'good', back);
       return;
     }
     const l = addLane(sim, line, s.from, end);
@@ -1332,6 +1398,22 @@ class Game {
       }
     } else if (!this.building) this.sel = { kind: 'lane', id: l.id };
     this.poke();
+  }
+
+  /** Undoes a change to a lane, or its removal. */
+  private putBack(was: Lane, now?: string) {
+    if (now && this.sim.lane(now)?.retired !== false) return this.say('That lane has changed again since', 'bad');
+    this.sel = { kind: 'lane', id: restoreLane(this.sim, was, now).id };
+    sfx('lane');
+    this.say(`${was.name} is back as it was`, 'good');
+  }
+  removeLane(id: string) {
+    const l = this.sim.lane(id);
+    if (!l) return;
+    const was = { ...l, pts: [...l.pts] };
+    removeLane(this.sim, id);
+    this.select(null);
+    this.say(`${was.name} is gone`, 'info', () => this.putBack(was));
   }
 
   // Building ------------------------------------------------------------------------------------

@@ -56,7 +56,11 @@ export interface Verdict {
   fix?: { p: Place; e: Expansion; gain: number };
   /** what is being built will cover it */
   coming?: boolean;
+  /** a direct order that would bring what lies idle to who needs it. `on` is one that runs already. */
+  move?: { a: string; b: string; on?: string };
 }
+/** Days left below which somebody is living from one delivery to the next. */
+const THIN = 1;
 const list = (a: string[]) => (a.length < 2 ? (a[0] ?? '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const low = (g: GoodId) => GOODS[g].name.toLowerCase();
 
@@ -75,7 +79,44 @@ export function verdict(sim: Sim, f: Flow): Verdict {
   const dry = f.users.filter((u) => u.days < 0.6);
   if (!f.users.length) return { tone: 'ok', head: 'Nobody connected needs it yet.', text: '' };
   if (!on.length) return { tone: f.days < 1 ? 'bad' : 'warn', head: 'Nobody connected makes it.', text: more.trim() };
+  // Plenty in store at one end and next to nothing at the other is a matter of hauling, whatever is made.
+  const thins = f.users.filter((u) => u.days < THIN);
+  const thin = thins[0];
+  const pile = sim.s.places
+    .filter((p) => p.joined && !p.dc && p.id !== thin?.p.id)
+    .map((p) => ({ p, n: Math.floor(sim.spare(p.id, f.good)) }))
+    .sort((a, b) => b.n - a.n)[0];
+  if (thin && pile && pile.n >= f.used * 0.5 && pile.n >= 20) {
+    // One more order feeds one place. When half the region lives like that, all of its hauling is too thin.
+    if (thins.length > 3)
+      return {
+        tone: thin.days < 0.25 ? 'bad' : 'warn',
+        head: `There is plenty, but it sits in ${pile.p.name}.`,
+        text: `${pile.n} crates lie spare there while ${thins.length} places have less than a day left. More robots, or more orders out of ${pile.p.name}, would move it.`,
+      };
+    const on = sim.s.standing.find((o) => !o.paused && (!o.good || o.good === f.good) && ((o.a === pile.p.id && o.b === thin.p.id) || (o.both && o.b === pile.p.id && o.a === thin.p.id)));
+    return {
+      tone: thin.days < 0.25 ? 'bad' : 'warn',
+      head: `There is plenty, but it sits in ${pile.p.name}.`,
+      text: `${pile.n} crates lie spare there while ${thin.p.name} has ${thin.days < 0.1 ? 'next to nothing' : `${Math.round(thin.days * 24)} hours`} left. ${on ? 'An order runs between them already. Putting it first, or more robots, would move more' : 'A standing order straight from one to the other would not wait for the places in between'}.`,
+      move: { a: pile.p.id, b: thin.p.id, on: on?.id },
+    };
+  }
   if (f.made < f.used * 0.97) {
+    const hurt = on.map((m) => ({ m, e: m.p.effects.find((e) => (e.makeMul ?? 1) < 1 && (!e.good || e.good === f.good)) })).find((h) => h.e);
+    // A fire or a failed harvest passes. Building more because of one would be money spent on the wrong thing.
+    if (hurt) {
+      const full = f.made + hurt.m.a * (1 / hurt.e!.makeMul! - 1);
+      const left = Math.max(1, Math.round((hurt.e!.until - sim.min) / 60));
+      const dryer = f.users.filter((u) => u.days * 24 < left).map((u) => u.p.name);
+      const cause = hurt.e!.label.charAt(0).toLowerCase() + hurt.e!.label.slice(1);
+      if (full >= f.used * 0.97)
+        return {
+          tone: f.days * 24 < left ? 'bad' : 'warn',
+          head: `Less is made because of the ${cause}.`,
+          text: `It is over in ${left} hours, and then ${Math.round(full)} a day will cover the ${Math.round(f.used)} needed. Until then ${Math.round(f.made)} is made. ${!dryer.length ? 'The stores should last' : dryer.length > 3 ? `The stores of ${dryer.length} places will not last that long` : `${list(dryer)} will not last that long, so send there first`}.`,
+        };
+    }
     const slow = on.find((m) => heldBack(m.p));
     const now = underway(sim, f.good);
     const grow = remedies(sim, f.good).find((r) => !r.why);

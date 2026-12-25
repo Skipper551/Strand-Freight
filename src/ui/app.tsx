@@ -311,7 +311,7 @@ function Inspector() {
 function Base() {
   const g = game;
   const t = g.toast;
-  const said = t && performance.now() - t.at < 4200 ? t : null;
+  const said = t && performance.now() - t.at < (t.back ? 14000 : 4200) ? t : null;
   const c = coach();
   return (
     <footer class="base">
@@ -324,6 +324,18 @@ function Base() {
         <p class={`msg ${said ? said.tone : (c?.tone ?? '')}`} role="status">
           {said?.text ?? c?.text}
         </p>
+      )}
+      {said?.back && (
+        <button
+          class="undo"
+          onClick={() => {
+            const f = said.back!;
+            g.toast = null;
+            f();
+          }}
+        >
+          Undo
+        </button>
       )}
       <Timefall />
     </footer>

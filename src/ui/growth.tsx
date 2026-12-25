@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { game } from '../game';
 import { GOODS, type GoodId, type Stock } from '../sim/goods';
-import { ASKS, type AskKind, behind, built, cannotExpand, type Expansion, expansion, expansionCost, expansionsAt, gainOf, hardest, planLack, planName, planShare, promised, spareAll } from '../sim/growth';
+import { ASKS, type AskKind, behind, built, cannotExpand, type Expansion, expansion, expansionCost, eaten, expansionsAt, gainOf, hardest, planComing, planLack, planName, planShare, promised, spareAll } from '../sim/growth';
 import type { Ask, Place } from '../sim/types';
 import { Bar, dur, low, short } from './bits';
 import { Good } from './icons';
@@ -37,6 +37,7 @@ export function PlanView({ p, link }: { p: Place; link?: boolean }) {
   const ready = planShare(pl) >= 1;
   const left = pl.until ? pl.until - sim.min : 0;
   const late = behind(sim, p);
+  const hungry = goods(pl.need).filter((k) => eaten(sim, p, k));
   return (
     <div class={`plan ${late ? 'late' : ''}`}>
       <p class="hd">
@@ -54,15 +55,16 @@ export function PlanView({ p, link }: { p: Place; link?: boolean }) {
           const got = pl.got[k] ?? 0;
           const need = pl.need[k]!;
           const lack = planLack(p, k);
-          const way = Math.min(lack, Math.round(sim.due(p.id, k)));
+          const way = planComing(sim, p, k);
+          const half = eaten(sim, p, k);
           const from = lack > way && g.sourcesFor(p.id, k)[0];
           return (
             <button
               key={k}
               class="stock mat"
               disabled={!lack}
-              title={!lack ? `All the ${low(k)} are here` : from ? `Send ${low(k)} from ${from.name}` : lack > way ? `No connected place can spare ${low(k)} now` : 'The rest is on its way'}
-              onClick={() => (from ? g.openDraft(p.id, k, lack - way) : g.select({ kind: 'good', id: k }))}
+              title={!lack ? `All the ${low(k)} are here` : from ? `Send ${low(k)} from ${from.name}${half ? '. Half of what arrives goes to the works, and people live on the rest' : ''}` : lack > way ? `No connected place can spare ${low(k)} now` : 'The rest is on its way'}
+              onClick={() => (from ? g.openDraft(p.id, k, (lack - way) * (half ? 2 : 1)) : g.select({ kind: 'good', id: k }))}
             >
               <Good g={k} />
               <span>{GOODS[k].name}</span>
@@ -75,6 +77,7 @@ export function PlanView({ p, link }: { p: Place; link?: boolean }) {
           );
         })
       )}
+      {!ready && hungry.length > 0 && <p class="hint">{short(p.name)} lives from hand to mouth on {hungry.map(low).join(' and ')}, so half of each delivery goes to its people and half to the works.</p>}
       <p class="acts">
         {link && (
           <button class="a" onClick={() => g.select({ kind: 'place', id: p.id }, true)}>

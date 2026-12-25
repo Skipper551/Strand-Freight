@@ -4,8 +4,8 @@ import { defOf } from './places';
 import { idleWhy, limits, MODS } from './centre';
 import { spareCrew, staffLabel } from './commands';
 import { slack, stalled, STALLED } from './crew';
-import { cutOff } from './dispatch';
-import { blockedLane, campLane, whereFrom } from './explain';
+import { cutOff, rankSources } from './dispatch';
+import { blockedLane, campLane, whereFrom, hasBypass } from './explain';
 import { flowOf, verdict } from './flow';
 import { behind, planName, planShare, promised } from './growth';
 import { eventText, eventTitle } from './events';
@@ -24,6 +24,8 @@ export interface Alert {
   ref?: string;
   /** everything it concerns, when that is more than one thing */
   refs?: string[];
+  /** among those of the same tone, the higher comes first */
+  rank?: number;
   /** a figure that says how bad or how soon */
   tag?: string;
   /** what would deal with it */
@@ -31,10 +33,15 @@ export interface Alert {
 }
 export interface Act {
   label: string;
-  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'staff' | 'resume' | 'expand' | 'asks';
+  do: 'help' | 'change' | 'reach' | 'good' | 'fleet' | 'routine' | 'send' | 'generator' | 'crews' | 'staff' | 'resume' | 'expand' | 'asks' | 'order' | 'first';
   id?: string;
+  /** the other end, for an order between two places */
+  to?: string;
   good?: GoodId;
 }
+/** What gets idle stock to where it is short: a new order straight there, or the one that runs already, put first. */
+export const moveAct = (sim: Sim, m: { a: string; b: string; on?: string }, good: GoodId): Act =>
+  m.on ? { label: 'Put that order first', do: 'first', id: m.on } : { label: `Order from ${sim.nameOf(m.a).split(' ')[0]} to ${sim.nameOf(m.b).split(' ')[0]}`, do: 'order', id: m.a, to: m.b, good };
 const hours = (min: number) => `${Math.max(1, Math.round(min / 60))}h`;
 
 /** A site no robot can get to, with no track beside it either. */
@@ -59,7 +66,7 @@ export function alerts(sim: Sim): Alert[] {
     const lane = campLane(sim, at);
     out.push({
       key: 'rob', tone: 'bad', text: robbing.length === 1 ? `MULEs are robbing near ${nearestPlace(sim, at.x, at.y).name}` : `MULEs are robbing at ${robbing.length} camps`,
-      fix: 'Lead the lane around the camp, or set the group to take the safest routes', tag: `${robbing.reduce((n, c) => n + c.loot, 0)} crates`, ref: at.id, refs: robbing.map((c) => c.id),
+      fix: lane && !hasBypass(sim, lane) ? 'No other lanes lead past them, so safer routes cannot help. Lead this one around, or lay a second' : 'Lead the lane around the camp, or set the group to take the safest routes', tag: `${robbing.reduce((n, c) => n + c.loot, 0)} crates`, ref: at.id, refs: robbing.map((c) => c.id),
       act: lane ? { label: 'Lead a lane around it', do: 'change', id: lane.id } : undefined,
     });
   }
@@ -91,7 +98,7 @@ export function alerts(sim: Sim): Alert[] {
     const left = pr.plan!.until! - sim.min;
     const late = behind(sim, pr);
     const part = Math.round(planShare(pr.plan!) * 100);
-    out.push({ key: 'pr', tone: late ? (left < 1440 ? 'bad' : 'warn') : 'info', text: `${planName(pr.plan!)} for ${pr.name}`, fix: `${part}% of the materials are there${late ? ', less than there should be by now' : ''}`, tag: `${part}%, ${hours(left)} left`, ref: pr.id });
+    out.push({ key: 'pr', tone: late ? (left < 1440 ? 'bad' : 'warn') : 'info', text: `${planName(pr.plan!)} for ${pr.name}`, fix: `${part}% of the materials are there${late ? ', less than there should be by now' : ''}`, tag: `${part}%, ${hours(left)} left`, ref: pr.id, rank: left < 720 ? 5 : 1 });
   } else if (s.asks?.length)
     out.push({ key: 'asks', tone: 'info', text: 'Two places ask for something', fix: 'You can promise one of them', tag: `${hours(s.asks[0].until - sim.min)} left`, act: { label: 'See what they ask', do: 'asks' } });
 
@@ -131,7 +138,7 @@ export function alerts(sim: Sim): Alert[] {
     short.add(g);
     const v = verdict(sim, f);
     const n = s.orders.filter((o) => o.good === g).length;
-    out.push({ key: `gd${g}`, tone: v.coming ? 'info' : g === 'provisions' || g === 'medicine' ? 'bad' : 'warn', text: `${GOODS[g].name} ${GOODS[g].many ? 'are' : 'is'} running out`, fix: `${v.head} ${v.text}`.trim(), ref: g, refs: dry, tag: v.coming ? 'more coming' : n ? `${n} order${n > 1 ? 's' : ''}` : '', act: v.fix ? { label: `Expand ${v.fix.e.what}`, do: 'expand', id: v.fix.p.id, good: g } : { label: `See ${GOODS[g].name.toLowerCase()}`, do: 'good', good: g } });
+    out.push({ rank: g === 'provisions' ? 4 : g === 'medicine' ? 3 : 2, key: `gd${g}`, tone: v.coming ? 'info' : g === 'provisions' || g === 'medicine' ? 'bad' : 'warn', text: `${GOODS[g].name} ${GOODS[g].many ? 'are' : 'is'} running out`, fix: `${v.head} ${v.text}`.trim(), ref: g, refs: dry, tag: v.coming ? 'more coming' : n ? `${n} order${n > 1 ? 's' : ''}` : '', act: v.move ? moveAct(sim, v.move, g) : v.fix ? { label: `Expand ${v.fix.e.what}`, do: 'expand', id: v.fix.p.id, good: g } : { label: `See ${GOODS[g].name.toLowerCase()}`, do: 'good', good: g } });
   }
   for (const p of s.places) {
     if (!p.joined) continue;
@@ -145,6 +152,7 @@ export function alerts(sim: Sim): Alert[] {
     const way = sim.due(p.id, main);
     const src = s.places.some((q) => q !== p && sim.spare(q.id, main) >= 1);
     out.push({
+      rank: main === 'provisions' ? 2.5 : main === 'medicine' ? 2.4 : 0,
       key: `dry${p.id}`, tone: main === 'provisions' || main === 'medicine' ? 'bad' : 'warn',
       text: `${p.name} is out of ${GOODS[main].name.toLowerCase()}`,
       fix: `${way ? `${Math.round(way)} crate${Math.round(way) === 1 ? '' : 's'} on the way` : src ? 'Nothing is on the way' : whereFrom(sim, main)}${dry.length > 1 ? `. Also out of ${dry.filter((g) => g !== main).map((g) => GOODS[g].name.toLowerCase()).join(', ')}` : ''}`,
@@ -168,12 +176,17 @@ export function alerts(sim: Sim): Alert[] {
   if (lost.length) out.push({ key: 'nr', tone: 'bad', text: `${lost.length === 1 ? `${lost[0].name} has` : `${lost.length} robots have`} no way through`, fix: lost[0].wait, ref: lost[0].id, refs: lost.map((r) => r.id) });
 
   const idle = s.robots.filter((r) => r.at && !r.job && r.state === 'idle').length;
+  // Hands to spare are best used on whoever is not connected yet, which standing orders do not reach.
+  const next = s.places
+    .filter((p) => !p.joined && !p.dc && sim.graph().verts.get(p.id)?.edges.length)
+    .sort((a, b) => b.trust / defOf(b.key).joinAt - a.trust / defOf(a.key).joinAt)
+    .find((p) => rankSources(sim, p.id, null, 1).length);
   const queued = s.places.reduce((n, q) => n + q.yard.length, 0);
   const lazy = s.groups.map((q) => ({ q, l: slack(sim, q) })).filter((x) => x.l && x.l.free > 3).sort((a, b) => b.l!.free - a.l!.free)[0];
   if (s.robots.length > 8 && (idle > s.robots.length * 0.4 || (lazy && lazy.l!.free > s.robots.length * 0.2)))
-    out.push({ key: 'idle', tone: 'info', text: `${idle} robots have nothing to do`, fix: lazy ? `${lazy.q.name}: ${lazy.l!.why[0].toLowerCase()}${lazy.l!.why.slice(1)}` : 'Give them a group with standing orders', act: { label: 'See standing orders', do: 'routine' } });
+    out.push({ key: 'idle', tone: 'info', text: `${idle} robots have nothing to do`, fix: lazy ? `${lazy.q.name}: ${lazy.l!.why[0].toLowerCase()}${lazy.l!.why.slice(1)}` : 'Give them a group with standing orders', act: next && !lazy?.l!.act ? { label: `Send some to ${next.name.split(' ')[0]}`, do: 'send', id: next.id } : { label: 'See standing orders', do: 'routine' } });
   else if (s.robots.length + queued < sim.fleetCap() && idle === 0 && s.robots.length > 3)
     out.push({ key: 'cap', tone: 'info', text: `Room for ${sim.fleetCap() - s.robots.length - queued} more robot${sim.fleetCap() - s.robots.length - queued === 1 ? '' : 's'}`, fix: `Every robot is busy. A ${ROBOTS.heavy.name} or two more would help`, act: { label: 'Assemble', do: 'fleet' } });
   const order = { bad: 0, warn: 1, info: 2 };
-  return out.sort((a, b) => order[a.tone] - order[b.tone]);
+  return out.sort((a, b) => order[a.tone] - order[b.tone] || (b.rank ?? 0) - (a.rank ?? 0));
 }

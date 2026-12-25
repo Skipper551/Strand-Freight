@@ -1,7 +1,8 @@
 import { game } from '../game';
 import { limits } from '../sim/centre';
-import { closeLane, knows, removeLane, standingOpen } from '../sim/commands';
-import { output, storeCap, usage } from '../sim/economy';
+import { closeLane, knows, standingOpen } from '../sim/commands';
+import { moveAct } from '../sim/alerts';
+import { output, storeCap, trustTop, usage } from '../sim/economy';
 import { laneAccess, laneTrouble, pct } from '../sim/explain';
 import { BROUGHT, daysLeft, flowOf, heldBack, verdict } from '../sim/flow';
 import { GOODS, type GoodId } from '../sim/goods';
@@ -63,8 +64,8 @@ export function PlacePanel({ p }: { p: Place }) {
       {p.plan && <PlanView p={p} />}
       {ask && !promisedNow && <AskCard a={ask} />}
       {p.effects.map((e) => (
-        <p key={e.label} class="hint">
-          {e.label}, {dur(e.until - sim.min)} to go.
+        <p key={e.label} class={`hint ${e.kind === 'broken' ? 'bad' : ''}`}>
+          {e.kind === 'broken' ? `You broke a promise here. Trust can only reach ${Math.round(trustTop(p))} for ${dur(e.until - sim.min)}` : `${e.label}, ${dur(e.until - sim.min)} to go`}.
         </p>
       ))}
       <h3>
@@ -117,6 +118,7 @@ export function PlacePanel({ p }: { p: Place }) {
           <em>{!p.joined ? 'steady' : p.sat > 0.6 ? 'growing' : p.sat < 0.56 ? 'shrinking' : 'steady'}</em>
         </p>
       </div>
+      {p.joined && trustTop(p) < 98 && !p.effects.some((e) => e.kind === 'broken') && <p class="hint bad">It goes short, so trust {p.trust > trustTop(p) + 1 ? 'is falling to' : 'cannot pass'} {Math.round(trustTop(p))}.</p>}
       {stop.map((l) => (
         <p key={l.mod} class="hint bad">
           {l.text}. {l.fix}.
@@ -177,6 +179,7 @@ export function GoodPanel({ id }: { id: GoodId }) {
         <p>
           <b>{v.head}</b> {v.text}
         </p>
+        {v.move && <button onClick={() => g.act(moveAct(sim, v.move!, id))}>{moveAct(sim, v.move, id).label}</button>}
       </div>
       {made.at.map((p) => (
         <button key={p.id} class="ln mk" title={`Show ${p.name}`} onClick={() => g.select({ kind: 'place', id: p.id }, true)}>
@@ -209,7 +212,7 @@ export function GoodPanel({ id }: { id: GoodId }) {
           <b>{Math.round(f.used)}</b>
         </p>
       </div>
-      {away > 0 && <p class="hint">{Math.round(away)} crates are on robots right now.</p>}
+      {away > 0 && <p class="hint">{many(Math.round(away), 'crate')} {Math.round(away) === 1 ? 'is' : 'are'} on robots right now.</p>}
       {f.users.length > 0 && (
         <h3>
           Runs out first <span>days left</span>
@@ -304,7 +307,7 @@ export function LanePanel({ l }: { l: Lane }) {
       {road.length > 0 && <p class="hint">Below 70% a road part asks for repair materials and slows robots until it gets them. Below 10% it is no use.</p>}
       <PaveAll l={l} />
       <Row k="No longer needed">
-        <button class="a" onClick={() => (removeLane(sim, l.id), g.select(null))}>
+        <button class="a" onClick={() => g.removeLane(l.id)}>
           Remove the lane
         </button>
       </Row>

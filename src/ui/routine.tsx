@@ -3,6 +3,7 @@ import { game } from '../game';
 import { slack, stalled, takeUp } from '../sim/crew';
 import { addGroup, KNOWN_AT, knows, removeGroup, removeStanding, spareCrew, staffLabel, standingOpen } from '../sim/commands';
 import { GOOD_IDS, type GoodId } from '../sim/goods';
+import { isFree } from '../sim/robots';
 import type { Group, Standing } from '../sim/types';
 import { Key, low, many, num, Row, short } from './bits';
 import { Good } from './icons';
@@ -118,6 +119,8 @@ function NewStanding() {
   );
 }
 
+/** Whether anyone in a group is free. */
+const spareIn = (id: string) => game.sim.s.robots.some((r) => r.group === id && isFree(r));
 const PRI = { 1: 'Low', 2: 'Normal', 3: 'High' } as const;
 function OrderLine({ o, top }: { o: Standing; top: number }) {
   const g = game;
@@ -144,7 +147,7 @@ function OrderLine({ o, top }: { o: Standing; top: number }) {
       </button>
       {on && (
         <div class="open">
-          <p class={bad ? 'bad' : ''}>{o.paused ? 'Paused.' : at && !bad ? `${many(at, 'robot')} on it.` : `${note || 'Starting'}.`}</p>
+          <p class={bad ? 'bad' : ''}>{o.paused ? 'Paused.' : at && !bad ? `${many(at, 'robot')} on it.` : `${note || (crew && spareIn(crew.id) ? 'Starting' : `There is work for it, but every robot in ${crew?.name ?? 'the group'} is busy with other orders. Set it to High, or add robots`)}.`}</p>
           {free > 0 && !o.paused && (
             <button class="go" onClick={() => g.staff(o.group)}>
               {staffLabel(free)}

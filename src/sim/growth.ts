@@ -221,7 +221,7 @@ export function behind(sim: Sim, p: Place): boolean {
   const gone = (sim.min - pl.from) / (pl.until - pl.from);
   let n = 0;
   let got = 0;
-  for (const g of keys(pl.need)) (n += pl.need[g]!), (got += Math.min(pl.need[g]!, (pl.got[g] ?? 0) + sim.due(p.id, g)));
+  for (const g of keys(pl.need)) (n += pl.need[g]!), (got += Math.min(pl.need[g]!, (pl.got[g] ?? 0) + planComing(sim, p, g)));
   return got / n < gone - 0.12;
 }
 
@@ -292,6 +292,7 @@ function fail(sim: Sim, p: Place, off = false) {
   p.plan = null;
   p.trust = Math.max(5, p.trust - 18);
   p.size = Math.max(0.7, p.size * 0.85);
+  p.effects.push({ kind: 'broken', label: 'Your broken promise', until: sim.min + 2 * DAY });
   const n = (sim.s.stats.asks ??= { done: 0, failed: 0 });
   n.failed++;
   n.last = { node: p.id, what, ok: false };
@@ -299,6 +300,26 @@ function fail(sim: Sim, p: Place, off = false) {
   sim.log('bad', `${off ? `You went back on the ${name} for ${p.name}` : `The time for ${p.name}'s ${name} is up, and the materials are not there`}. People leave, and it trusts you less`, { ref: p.id });
   sim.links();
 }
+
+/** Share of what a place lives on that is kept back for its people before the works get any from the store. */
+const FLOOR = 0.3;
+/** Of a delivery, the works get this much at once, so that a hungry town cannot eat its way through a promise. */
+const CUT = 0.5;
+/** The works' part of a delivery. Returns how many crates went to them. */
+export function planCut(p: Place, g: GoodId, qty: number): number {
+  const n = Math.min(planLack(p, g), Math.ceil(qty * CUT));
+  if (n > 0) p.plan!.got[g] = (p.plan!.got[g] ?? 0) + n;
+  return Math.max(0, n);
+}
+/** How many of the crates still lacking will come from what is already on its way. */
+export function planComing(sim: Sim, p: Place, g: GoodId): number {
+  const lack = planLack(p, g);
+  const way = sim.due(p.id, g);
+  const over = (p.stock[g] ?? 0) + way - usage(p, g) * FLOOR - sim.held(p.id, g);
+  return Math.floor(Math.max(0, Math.min(lack, way, Math.max(way * CUT, over))));
+}
+/** Whether people there live from hand to mouth on it, so that half of each delivery is all the works get. */
+export const eaten = (sim: Sim, p: Place, g: GoodId) => planLack(p, g) > 0 && usage(p, g) > 0 && (p.stock[g] ?? 0) - sim.held(p.id, g) < usage(p, g) * FLOOR + 1;
 
 /** Every ten minutes, for one place: sets materials aside, and puts the crew to work once they are all there. */
 export function planTick(sim: Sim, p: Place, minutes: number) {
@@ -309,7 +330,7 @@ export function planTick(sim: Sim, p: Place, minutes: number) {
     const rest = planLack(p, g);
     if (rest <= 0) continue;
     // It never takes the last of what people need to get by.
-    const take = Math.min(rest, Math.floor((p.stock[g] ?? 0) - usage(p, g) * 0.3 - sim.held(p.id, g)));
+    const take = Math.min(rest, Math.floor((p.stock[g] ?? 0) - usage(p, g) * FLOOR - sim.held(p.id, g)));
     if (take > 0) {
       p.stock[g]! -= take;
       pl.got[g] = (pl.got[g] ?? 0) + take;

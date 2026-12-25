@@ -74,3 +74,35 @@ it('a hub that never has enough still shares with a place behind it, by how much
   expect(sim.give(a.id, b.id, 'medicine')).toBeLessThanOrEqual(1);
   expect(sim.give(b.id, a.id, 'medicine')).toBeLessThanOrEqual(1);
 });
+
+describe('why a good is short', () => {
+  const net = () => {
+    const sim = newGame(41);
+    for (const p of sim.s.places) Object.assign(p, { joined: true, trust: 60 }), Object.keys(p.fill).forEach((g) => (p.fill[g as 'metals'] = 1));
+    sim.refresh();
+    return sim;
+  };
+  it('says where it lies when one place has plenty and another lives from hand to mouth', () => {
+    const sim = net();
+    const [salt, sel] = ['saltmarsh', 'selwyn'].map((k) => sim.s.places.find((p) => p.key === k)!);
+    for (const p of sim.s.places) p.stock.medicine = usage(p, 'medicine') * 3;
+    sel.stock.medicine = usage(sel, 'medicine') * 0.3;
+    salt.stock.medicine = 1100;
+    const v = verdict(sim, flowOf(sim, 'medicine'));
+    expect(v.tone).toBe('warn');
+    expect(v.head).toContain(salt.name);
+    expect(v.move).toMatchObject({ a: salt.id, b: sel.id });
+  });
+  it('blames a fire while there is one, and does not advise building', () => {
+    const sim = net();
+    const f0 = flowOf(sim, 'provisions');
+    const p = f0.makers[0].p;
+    for (const q of sim.s.places) (q.stock.provisions = usage(q, 'provisions') * 0.6), (q.appetite = (f0.made / f0.used) * 0.9);
+    p.effects.push({ kind: 'fire', label: `Workshop fire at ${p.name}`, until: sim.min + 1800, makeMul: 0.35 });
+    const f = flowOf(sim, 'provisions');
+    expect(f.made).toBeLessThan(f.used * 0.97);
+    const v = verdict(sim, f);
+    expect(v.head).toMatch(/workshop fire/);
+    expect(v.fix).toBeUndefined();
+  });
+});
