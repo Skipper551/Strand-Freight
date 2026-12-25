@@ -42,7 +42,9 @@ try {
   await p.waitForTimeout(6000);
   await p.screenshot({ path: 'shots/5-moving.png' });
   await p.keyboard.press('4');
-  await p.waitForTimeout(6000);
+  await p.waitForFunction(() => game.sim.s.stats.delivered > 0, null, { timeout: 60000 });
+  await p.waitForTimeout(900);
+  await p.screenshot({ path: 'shots/6-first.png' });
   console.log(await p.evaluate(() => JSON.stringify({ min: game.sim.min - 480, delivered: game.sim.s.stats.delivered, trust: game.sim.s.places[1].trust, log: game.sim.s.log.map((l) => l.text) })));
   console.log('errors:', errs.length ? errs.slice(0, 4) : 'none');
 } finally {

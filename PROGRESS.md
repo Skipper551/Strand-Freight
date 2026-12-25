@@ -27,7 +27,7 @@ Read this first when resuming. PLAN.md has the design, DECISIONS.md the calls ma
   first (decisions 74 on). Done: the opening view, alerts and stock strip; expansions and promises (src/sim/growth.ts,
   src/ui/growth.tsx); needs that keep rising; smaller trains; reasons for idle groups (src/sim/crew.ts); night and towns
   that light up (src/render/towns.ts); a choice of ways when laying a lane (src/sim/ways.ts).
-  Still to do, in this order: roads that matter late; a better reward for the first delivery; then one fresh playtest of all of it.
+  Still to do: one fresh playtest of all of it, and fixing what it finds.
 - Leave these as they are, the review said: the send form's figures and reasons, plain explanations with a fix button,
   relief and contours, the gold, ice and coral rules, the exact forecast, the joining moment, one-click routing as the
   default, and the bot saying why.

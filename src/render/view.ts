@@ -246,9 +246,9 @@ export class View {
     if (!this.night) return b;
     let i = 0;
     for (const p of game.sim.s.places) {
-      if (!p.joined || i >= 64) continue;
+      if ((!p.joined && litOf(p) < 0.05) || i >= 64) continue;
       const wide = p.dc ? 2.4 : 2.2 + Math.sqrt(housesOf(p)) * 0.72;
-      b.set([p.x, p.y, Math.max(wide, 30 / game.cam.z), p.dc ? 0.5 : 0.25 + 0.7 * litOf(p)], i);
+      b.set([p.x, p.y, Math.max(wide, 30 / game.cam.z), p.dc ? 0.5 : (p.joined ? 0.25 : 0) + 0.7 * litOf(p)], i);
       i += 4;
     }
     return b;

@@ -1,12 +1,14 @@
 import { useState } from 'preact/hooks';
 import { game, type Tool } from '../game';
 import { offLane } from '../sim/alerts';
-import { planPave, STRUCTS } from '../sim/build';
+import { paveGain, planPave, STRUCTS } from '../sim/build';
 import { centreCost, FIRST } from '../sim/centre';
 import { removeStruct } from '../sim/commands';
 import { cutOff } from '../sim/dispatch';
+import { pct } from '../sim/explain';
 import { GOODS, kgOf, type GoodId, type Stock } from '../sim/goods';
 import { buildTrain, isOpen, isStation, laid, planRail, profile, RAIL_FEED, railSide, railTime, removeRail, TRAIN_BUILD, TRAIN_COST, TRAIN_KG, TRAINS_PER_LINE } from '../sim/rail';
+import { ROBOTS } from '../sim/robotTypes';
 import type { Lane, RailLine, Struct, Train } from '../sim/types';
 import { sfx } from './audio';
 import { Bar, Chip, Close, Costs, dur, Figs, Key, low, many, num, Row, Sheet, Why } from './bits';
@@ -158,7 +160,14 @@ function Held() {
             <p>
               <Costs need={r.plan.need} />
             </p>
-            {g.roadStart ? <Supply need={r.plan.need} /> : <PaveAll l={l} />}
+            {g.roadStart ? (
+              <>
+                <Brings l={l} a={r.ia} b={r.ib} />
+                <Supply need={r.plan.need} />
+              </>
+            ) : (
+              <PaveAll l={l} />
+            )}
           </>
         ) : (
           <p>Already paved.</p>
@@ -226,8 +235,22 @@ export function PaveAll({ l }: { l: Lane }) {
     <div class="pave">
       <button onClick={() => g.paveNow(l.id, 0, n)}>Pave {plan.km > l.pts.length / 20 - 0.6 ? 'all of it' : `the other ${plan.km.toFixed(1)} km`}</button>
       <Costs need={plan.need} />
+      <Brings l={l} a={0} b={n} />
     </div>
   );
+}
+/** What a road would bring, so its price can be weighed. */
+function Brings({ l, a, b }: { l: Lane; a: number; b: number }) {
+  const all = paveGain(game.sim, l, a, b);
+  const open = all.filter((q) => q.faster === null).map((q) => `${ROBOTS[q.type].name}s`);
+  const fast = all.filter((q) => q.faster !== null).sort((x, y) => y.faster! - x.faster!);
+  const f = fast.reduce((m, q) => (q.fall[0] > m[0] ? q.fall : m), [0, 0] as [number, number]);
+  const say = [
+    open.length ? `Lets in ${open.join(' and ')}` : '',
+    fast.length ? `${fast.map((q, i) => `${ROBOTS[q.type].name}s ${q.faster!.toFixed(1)}${i ? '' : ' times as fast'}`).join(', ')}` : '',
+    f[0] > 0.01 ? `Falls from ${pct(f[0])} to ${pct(f[1]).replace('<', 'under ')}` : '',
+  ].filter(Boolean);
+  return say.length ? <p class="dimt">{say.join('. ')}.</p> : null;
 }
 
 // Building sites ---------------------------------------------------------------------------------

@@ -39,7 +39,7 @@ function outlook(): string {
     const n = nextRain(s, p.x, p.y);
     if (n && (!best || n.in < best.at)) best = { name: p.name, at: n.in };
   }
-  return best ? `${short(best.name)}, timefall in ${best.at < 90 ? `${Math.round(best.at)}m` : `${Math.round(best.at / 60)}h`}` : 'No place gets timefall for 20h';
+  return best ? `${short(best.name)}, timefall in ${best.at < 90 ? `${Math.round(best.at)}m` : `${Math.round(best.at / 60)}h`}` : 'No timefall for 20h';
 }
 
 /** The next 20 hours as a line. Pointing along it shows the map as it will be then. */

@@ -1,4 +1,5 @@
 import { cellAt, Ground, H, inMap, W, type Terrain } from '../sim/terrain';
+import { defOf } from '../sim/places';
 import type { Place } from '../sim/types';
 
 /** How dark it is, 0 by day to 1 in the middle of the night. Dusk and dawn take three hours each. */
@@ -58,8 +59,11 @@ export function layOut(p: Place, t: Terrain, seed: number): Town {
 }
 /** Houses a place has at its present size. */
 export const housesOf = (p: Place) => Math.min(MOST, p.kind === 'city' ? 12 + p.size * 16 : 5 + p.size * 10);
-/** Share of them with a light on: all in a town that has what it needs, few in one that goes short. */
-export const litOf = (p: Place) => (p.joined ? 0.12 + 0.88 * Math.max(0, (p.sat - 0.35) / 0.65) : 0);
+/**
+ * Share of them with a light on: all in a town that has what it needs, few in one that goes short. Before a place joins,
+ * lights come on one by one as it comes to trust you.
+ */
+export const litOf = (p: Place) => (p.joined ? 0.12 + 0.88 * Math.max(0, (p.sat - 0.35) / 0.65) : 0.45 * Math.min(1, Math.max(0, (p.trust - 5) / (defOf(p.key).joinAt - 5))));
 
 /** Soft light as a picture, so that many of them cost next to nothing. */
 export function glow(rgb: string, cone = false): HTMLCanvasElement {

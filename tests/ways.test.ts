@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { paveGain } from '../src/sim/build';
+import { addLane } from '../src/sim/commands';
 import { housesOf, layOut, nightAt } from '../src/render/towns';
 import { RouteField, robotCost } from '../src/sim/route';
 import { newGame } from '../src/sim/sim';
@@ -50,5 +52,19 @@ describe('towns at night', () => {
     expect(t).toEqual(layOut(p, sim.terrain, 1));
     for (const h of t.houses) expect(sim.terrain.ground[cellAt(h.x, h.y)]).toBeLessThan(Ground.Shallow);
     expect(housesOf({ ...p, size: 3 })).toBeGreaterThan(housesOf({ ...p, size: 1 }));
+  });
+});
+
+describe('what a road brings', () => {
+  it('lets in robots the ground shuts out, and makes the rest faster and safer', () => {
+    const f = find(7, 'lathe', 'cairn');
+    const sim = newGame(7);
+    const [p, q] = ['lathe', 'cairn'].map((k) => sim.s.places.find((x) => x.key === k)!);
+    const lane = addLane(sim, f.list[0].line, { node: p.id, lane: null, x: p.x, y: p.y }, { node: q.id, lane: null, x: q.x, y: q.y });
+    const gain = paveGain(sim, lane, 0, lane.pts.length / 2 - 1);
+    expect(gain.find((g) => g.type === 'heavy')!.faster).toBeNull();
+    const light = gain.find((g) => g.type === 'light')!;
+    expect(light.faster).toBeGreaterThan(1.2);
+    expect(light.fall[1]).toBeLessThan(light.fall[0] / 2);
   });
 });

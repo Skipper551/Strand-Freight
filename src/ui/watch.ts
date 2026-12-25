@@ -1,6 +1,7 @@
 import { game } from '../game';
 import type { View } from '../render/view';
 import { ASKS, type AskKind, oneOf } from '../sim/growth';
+import { defOf } from '../sim/places';
 import { H, W } from '../sim/terrain';
 import { ambience, sfx, type Sfx } from './audio';
 
@@ -11,6 +12,7 @@ let all = 0;
 let cap = 0;
 let kept = 0;
 let offers = '';
+let hauled = 0;
 let had = new Map<string, [number, number]>();
 const last: Partial<Record<Sfx, number>> = {};
 /** At high speed news comes thick and fast, so each kind of sound has a shortest gap. */
@@ -34,6 +36,7 @@ export function watch(view: View) {
     game.finale = false;
     cap = s.fleetCap();
     kept = tally();
+    hauled = s.s.stats.delivered;
     offers = s.s.asks?.[0]?.id ?? '';
     had = new Map(s.s.places.map((p) => [p.id, [p.trust, p.received]]));
     return;
@@ -86,6 +89,17 @@ export function watch(view: View) {
     cap = s.fleetCap();
     if (!game.botOn && !game.toast?.text.includes('set off')) game.say(`Your deliveries count: ${cap} robots allowed now`, 'good');
   }
+  // The first load ever to arrive is a moment too: somebody has what they went without.
+  if (!hauled && s.s.stats.delivered > 0) {
+    const p = s.s.places.find((q) => !q.joined && q.received > 0);
+    if (p && !game.botOn) {
+      const more = Math.ceil((defOf(p.key).joinAt - p.trust) / Math.max(1, p.trust - 5));
+      view.wave(p.x, p.y, false);
+      sfx('join');
+      game.tell(`${p.name} has its first delivery`, `${Math.round(p.received)} crates that people there were waiting for. ${more > 1 ? `About ${more} more like it` : 'One more like it'} and it joins the network`);
+    }
+  }
+  hauled = s.s.stats.delivered;
   // What a delivery brought, where it arrived. At high speed there would be no end of them.
   for (const p of s.s.places) {
     const [trust, got] = had.get(p.id) ?? [p.trust, p.received];

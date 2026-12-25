@@ -174,6 +174,11 @@ its list, most important first.
     10.5 km for Stilts alone, and the one Coursers can use is 24 km. A single click on the end still lays the quickest
     lane, and waypoints still steer.
 
+85. **A road says what it brings before you pay for it:** which robots it lets in, how many times as fast each type goes,
+    and how far falls drop. Roads were never weak (Coursers go 1.7 to 2.9 times as fast on them), but nothing said so.
+86. **The first load ever delivered is a moment,** with how many more like it until the place joins. Before a place joins,
+    its lights come on one by one as it comes to trust you.
+
 Measured with the bot over 24 to 28 days, seeds 1, 3 and 7: all places join between day 12 and 21, 0 to 4 of 140 robots
 stand idle, and 7 or 8 promises are kept with 0 or 1 missed. Left alone from day 16, one town is below 80% supplied two
 days later. A mixed fleet delivers 57 to 96% more on day 24 than a fleet of any single type.

@@ -3,8 +3,11 @@ import { centreCrew, openCentre } from './centre';
 import { layTrack, railhead, supplyByRail } from './rail';
 import type { Sim } from './sim';
 import { repairTick } from './upkeep';
+import { cellInfo } from './graph';
+import { blockReason, stepCost } from './move';
+import { ROBOT_TYPES } from './robotTypes';
 import { cellAt, Ground, inMap } from './terrain';
-import type { Item, Lane, Struct, StructKind } from './types';
+import type { Item, Lane, RobotType, Struct, StructKind } from './types';
 
 export interface StructDef {
   kind: StructKind;
@@ -116,6 +119,38 @@ export function planPave(sim: Sim, l: Pick<Lane, 'pts'>, ia: number, ib: number)
     for (const g of Object.keys(p.need) as GoodId[]) need[g] = (need[g] ?? 0) + p.need[g]!;
   }
   return { parts, need, km: len / 10 };
+}
+
+/** What paving a stretch would change for each type: how many times as fast, or that it could use it at all. */
+export interface PaveGain {
+  type: RobotType;
+  /** null where the road lets it in for the first time */
+  faster: number | null;
+  fall: [number, number];
+}
+export function paveGain(sim: Sim, l: Lane, ia: number, ib: number): PaveGain[] {
+  if (ia > ib) [ia, ib] = [ib, ia];
+  const geo = sim.geo(l);
+  const out: PaveGain[] = [];
+  for (const type of ROBOT_TYPES) {
+    const [now, then] = [{ t: 0, f: 0, shut: false }, { t: 0, f: 0, shut: false }];
+    for (let i = ia; i < Math.min(ib, geo.n - 1); i++) {
+      const c = { ...cellInfo(sim, geo.cell[i], geo.grade[i], false) };
+      for (const w of [now, then]) {
+        if (w === then) (c.road = Math.max(c.road, 1)), (c.bridge ||= c.ground === Ground.Deep);
+        if (blockReason(type, c)) w.shut = true;
+        else {
+          const s = stepCost(type, c, 0.6, 90);
+          w.t += l.step / s.v;
+          w.f += l.step * s.fall;
+        }
+      }
+    }
+    if (then.shut || then.t <= 0) continue;
+    if (now.shut) out.push({ type, faster: null, fall: [0, then.f] });
+    else if (now.t / then.t > 1.03) out.push({ type, faster: now.t / then.t, fall: [now.f, then.f] });
+  }
+  return out;
 }
 
 function addPart(sim: Sim, p: Part, name: string, project: string): Struct {
