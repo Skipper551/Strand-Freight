@@ -210,7 +210,8 @@ A second fresh agent played the rework from a new game to day 3, and a late one 
 Needs still rise by a tenth a day. Steeper rises were tried (0.14 and 0.18) and brought the squeeze about two days
 sooner, but shortages now cost trust, which is a better answer to "the stakes are soft" than more of them.
 
-Measured with the bot over 28 days, seeds 1, 3 and 7: all places join by day 10 to 14, 0 to 4 of about 100 to 140 robots
-stand idle from day 12, and 6 to 9 promises are kept with 0 or 1 missed. By day 28 the worst place is 73 to 95% supplied, and trust there
-81 to 100. Left alone from day 15, the first town drops below 90% after about eight days. A mixed fleet, measured before
-decisions 87 to 97, delivered 57 to 96% more on day 24 than a fleet of any single type.
+Measured with the bot over 28 days, seeds 1, 3 and 7: all places join by day 10 to 12, 0 to 4 robots stand idle
+from day 12, and 6 to 9 promises are kept with 0 or 1 missed. By day 28 the worst place is 73 to 95% supplied, and trust
+is lowest, at 81, where supply is. Left alone from day 15 (seeds 1 and 7), nobody is short for some days, and by day 24
+the lowest places are at 76 to 87%. A mixed fleet, measured before decisions 87 to 97, delivered 57 to 96% more on day 24
+than a fleet of any single type.
