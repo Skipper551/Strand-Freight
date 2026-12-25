@@ -166,6 +166,14 @@ its list, most important first.
     hands, resume paused orders, or fill places up. The assembly list says how many places each type can reach from there
     on your lanes. An order counts as stalled only when nobody at all can work it.
 
+83. **Night falls, from 18:00 to 07:00.** The land goes dim and blue, the contours stay bright enough to read. Every
+    connected town is a cluster of lit houses that grows with it, a town that goes short has fewer lights on, and one you
+    have not reached is dark. Robots and trains throw a beam. A new game starts at 08:00, so the first day is light.
+84. **Rest the pointer on the end of a lane and other ways appear,** but only if they go elsewhere and are better at
+    something: the gentlest, or one open to a robot the quickest shuts out. On seed 7 the quickest way up to Cairn is
+    10.5 km for Stilts alone, and the one Coursers can use is 24 km. A single click on the end still lays the quickest
+    lane, and waypoints still steer.
+
 Measured with the bot over 24 to 28 days, seeds 1, 3 and 7: all places join between day 12 and 21, 0 to 4 of 140 robots
 stand idle, and 7 or 8 promises are kept with 0 or 1 missed. Left alone from day 16, one town is below 80% supplied two
 days later. A mixed fleet delivers 57 to 96% more on day 24 than a fleet of any single type.

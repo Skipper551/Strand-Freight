@@ -192,6 +192,10 @@ export function bindInput(c: HTMLCanvasElement, view: View) {
     const n = '1234'.indexOf(e.key);
     if (n >= 0) return game.setSpeed(SPEEDS[n + 1]);
     if (e.key === 'Escape') return game.back();
+    if (e.key === 'Tab' && game.ways().length > 1) {
+      e.preventDefault();
+      return game.pickWay((game.stroke!.pick + 1) % game.ways().length);
+    }
     if (e.key.toLowerCase() === 'x' && !e.repeat) return game.toggleBot();
     if (e.key === 'Backspace' && game.stroke) return game.undoStroke();
     if (e.key === 'Enter') return game.confirm();

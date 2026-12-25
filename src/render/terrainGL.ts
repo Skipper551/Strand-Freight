@@ -241,6 +241,8 @@ uniform float uScale;
 uniform float uTime;
 uniform float uDpr;
 uniform float uWet;       // whether any rain is about
+uniform float uNight;     // 0 by day, 1 at night
+uniform vec4 uLamp[16];   // towns with their lights on: where, how far it reaches, how bright
 out vec4 o;
 const vec2 SZ = vec2(${W}.,${H}.);
 const vec2 GR = vec2(${GW * GRID}.,${GH * GRID}.);
@@ -258,6 +260,20 @@ void main(){
   vec2 px = vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y);
   vec2 p = uCam + (px - uRes*.5)/uScale;
   float in_ = step(0., min(min(p.x,p.y), min(SZ.x-p.x, SZ.y-p.y)));
+  if(uNight > 0.){
+    // The land goes blue and dim, the readout stays, and towns light up what is around them.
+    float grey = dot(c, vec3(.30,.55,.15));
+    vec3 dark = mix(vec3(grey), c, .5)*vec3(.40,.49,.66) + vec3(.002,.006,.013) + vec3(.22,.34,.42)*l.a*.13;
+    float lamp = 0.;
+    for(int i=0;i<16;i++){
+      vec4 q = uLamp[i];
+      if(q.w <= 0.) break;
+      vec2 v = (p-q.xy)/q.z;
+      float d2 = dot(v,v);
+      if(d2 < 6.) lamp += q.w*exp(-d2*1.6);
+    }
+    c = mix(c, dark, uNight) + (l.rgb*vec3(1.05,.72,.38) + vec3(.085,.050,.018))*min(lamp,1.2)*uNight;
+  }
   if(uWet > 0. && in_ > 0.){
     float r = smoothstep(.10,.55, texture(uW, p/GR).r);
     if(r > 0.){
@@ -274,6 +290,7 @@ void main(){
   o = vec4(c, 1.);
 }`;
 
+const DARK = new Float32Array(64);
 /** Frames one refresh of the land is spread over while the view stands still. */
 const STRIPS = 8;
 export class TerrainGL {
@@ -323,7 +340,7 @@ export class TerrainGL {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uH', 'uG', 'uD', 'uR', 'uW', 'uRes', 'uCam', 'uScale', 'uTime', 'uIntro']) this.u[n] = gl.getUniformLocation(this.prog, n);
-    for (const n of ['uL', 'uW', 'uRes', 'uCam', 'uScale', 'uTime', 'uDpr', 'uWet']) this.v[n] = gl.getUniformLocation(this.over, n);
+    for (const n of ['uL', 'uW', 'uRes', 'uCam', 'uScale', 'uTime', 'uDpr', 'uWet', 'uNight', 'uLamp']) this.v[n] = gl.getUniformLocation(this.over, n);
     this.ok = true;
   }
 
@@ -409,7 +426,7 @@ export class TerrainGL {
   }
 
   /** Draws a frame. With `all` the land is drawn afresh, otherwise a strip of the next picture of it is. */
-  draw(cx: number, cy: number, scale: number, time: number, intro: number, dpr: number, all: boolean, now: number, wet: boolean) {
+  draw(cx: number, cy: number, scale: number, time: number, intro: number, dpr: number, all: boolean, now: number, wet: boolean, night = 0, lamps: Float32Array = DARK) {
     const { width, height } = this.canvas;
     if (!this.gl) {
       const c = this.canvas.getContext('2d');
@@ -441,6 +458,8 @@ export class TerrainGL {
     gl.uniform1f(this.v.uTime, time);
     gl.uniform1f(this.v.uDpr, dpr);
     gl.uniform1f(this.v.uWet, wet ? 1 : 0);
+    gl.uniform1f(this.v.uNight, night);
+    if (night > 0) gl.uniform4fv(this.v.uLamp, lamps);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   private lastStrip = 0;

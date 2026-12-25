@@ -6,6 +6,7 @@ import { amount, GOODS, kgOf } from '../sim/goods';
 import { defOf } from '../sim/places';
 import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from '../sim/robotTypes';
 import type { Robot } from '../sim/types';
+import { wayName } from '../sim/ways';
 import { Chip, Close, dur, Figs, Key, low, short } from './bits';
 import { Shape } from './icons';
 import { SectionView } from './section';
@@ -165,6 +166,7 @@ export function SendTray() {
           {need && r && !g.strokeInfo && <p class="big">No lane joins these two yet. Click {sim.nameOf(d.dst)} on the map and the route finds its own way.</p>}
           {need && r && g.strokeInfo && (
             <>
+              <Ways />
               <SectionView s={g.strokeInfo.section} />
               <Figs
                 list={[
@@ -306,6 +308,7 @@ export function LaneTray() {
       {i && (
         <div class="cols two">
           <div class="c2">
+            <Ways />
             <SectionView s={i.section} load={i.load} />
             <Figs
               list={[
@@ -329,6 +332,26 @@ export function LaneTray() {
         </div>
       )}
     </section>
+  );
+}
+
+/** The ways to choose from while the pointer rests on where the lane should end. */
+function Ways() {
+  const g = game;
+  const ways = g.ways();
+  if (ways.length < 2) return null;
+  return (
+    <p class="waypick">
+      {ways.map((w, i) => (
+        <button key={w.kind} class={g.stroke!.pick === i ? 'on' : ''} onMouseEnter={() => g.pickWay(i)} onClick={() => g.takeWay(i)}>
+          {wayName(w.kind)}
+          <em>{dur(w.survey.t)}</em>
+        </button>
+      ))}
+      <span>
+        <Key k="Tab" /> next, <Key k="Enter" /> lays it
+      </span>
+    </p>
   );
 }
 

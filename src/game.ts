@@ -13,6 +13,7 @@ import { batteryCap, payload, ROBOT_TYPES, ROBOTS } from './sim/robotTypes';
 import { sectionOf, spansOf, type Section } from './sim/section';
 import { robotCost, RouteField, routeThrough, smoothRoute, type Pt } from './sim/route';
 import { deserialize, serialize } from './sim/save';
+import { WayFinder, type Way } from './sim/ways';
 import { SITE_REACH } from './sim/graph';
 import { newGame, type Sim } from './sim/sim';
 import { H, W } from './sim/terrain';
@@ -46,6 +47,8 @@ export interface Draft {
   /** how much of a full mixed load to take, in quarters */
   quarters?: number;
 }
+/** How long the ways to choose from stay when the pointer is on none of them. */
+const LINGER = 700;
 /** A lane being laid out: fixed waypoints, and the router's line between them. */
 export interface Stroke {
   from: Snap;
@@ -55,6 +58,13 @@ export interface Stroke {
   field: RouteField;
   /** where the cursor is, and the way there from the last waypoint */
   aim: { to: Snap; path: Pt[] | null; state: 'ok' | 'wait' | null } | null;
+  /** other ways to the same end, looked for once the pointer rests on it */
+  finder: WayFinder | null;
+  /** which of them is picked, and since when the pointer has been on the end or off all of them */
+  pick: number;
+  rest: number;
+  left: number;
+  over: Pt | null;
 }
 
 /** Your network and the one a bot started are kept apart, so watching never costs you anything. */
@@ -967,6 +977,7 @@ class Game {
   confirm() {
     if (this.finale) this.endFinale();
     else if (this.rejoin) this.takeDetour();
+    else if (this.finishing()) this.ways().length ? this.takeWay(this.stroke!.pick) : this.clickAt(this.stroke!.aim!.to.x, this.stroke!.aim!.to.y);
     else if (this.draft) this.send();
     else if (this.soDraft) this.confirmStanding();
     else if (this.tool === 'connect') this.cancelTool();
@@ -1029,7 +1040,7 @@ class Game {
     this.poke();
   }
   private startAt(from: Snap) {
-    this.stroke = { from, ways: [], legs: [], field: this.field(from), aim: null };
+    this.stroke = { from, ways: [], legs: [], field: this.field(from), aim: null, finder: null, pick: 0, rest: 0, left: 0, over: null };
   }
   private snap(x: number, y: number): Snap | null {
     const reach = Math.max(1.2, 14 / this.cam.z);
@@ -1073,15 +1084,84 @@ class Game {
     const s = this.stroke;
     if (!s) return;
     const to = this.target(x, y);
+    if (this.ways().length > 1) {
+      // The pointer may go from the end to one of the ways without losing them.
+      const hit = this.wayAt(x, y);
+      if (hit >= 0) {
+        s.left = 0;
+        return this.pickWay(hit);
+      }
+      if (to.node === s.aim!.to.node && Math.hypot(to.x - s.aim!.to.x, to.y - s.aim!.to.y) < 1) {
+        s.left = 0;
+        return;
+      }
+      s.left ||= performance.now();
+      s.over = { x, y };
+      if (!this.ends(to) && performance.now() - s.left < LINGER) return;
+    }
     if (s.aim && Math.floor(s.aim.to.x * 2) === Math.floor(to.x * 2) && Math.floor(s.aim.to.y * 2) === Math.floor(to.y * 2) && s.aim.to.node === to.node) return;
     s.aim = { to, path: null, state: 'wait' };
+    s.finder?.drop();
+    s.pick = s.left = 0;
+    s.rest = performance.now();
     this.tickRoute();
+  }
+  /** Places on the map where the ways carry their names, in cells. Set by the view. */
+  wayTags: { x: number; y: number; w: number; h: number; i: number }[] = [];
+  /** The ways to choose between, the quickest first. */
+  ways(): Way[] {
+    const s = this.stroke;
+    return s?.finder?.to && this.finishing() ? s.finder.list : [];
+  }
+  private wayAt(x: number, y: number): number {
+    const s = this.stroke!;
+    const tag = this.wayTags.find((t) => x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h);
+    if (tag) return tag.i;
+    const end = s.aim!.to;
+    const reach = Math.max(0.8, 9 / this.cam.z);
+    if (Math.hypot(x - end.x, y - end.y) < Math.max(4, 22 / this.cam.z)) return -1;
+    const near = this.ways().map((w) => Math.min(...w.path.map((p) => Math.hypot(p.x - x, p.y - y))));
+    if (near[s.pick] < reach) return s.pick;
+    const best = near.indexOf(Math.min(...near));
+    return near[best] < reach ? best : -1;
+  }
+  pickWay(i: number) {
+    const s = this.stroke;
+    if (!s || s.pick === i || !this.ways()[i]) return;
+    s.pick = i;
+    this.measure();
+  }
+  /** Lays the lane along one of the ways. */
+  takeWay(i: number) {
+    const s = this.stroke;
+    const w = this.ways()[i];
+    if (!s || !w) return;
+    s.legs.push(w.path);
+    s.ways.push(s.aim!.to);
+    s.aim = null;
+    this.finishLane(w.line);
+  }
+  /** Looks for other ways once the pointer has rested on an end for a moment. */
+  private seekWays() {
+    const s = this.stroke!;
+    if (this.tool === 'rail' || this.rejoin || !this.finishing()) return;
+    const now = performance.now();
+    if (s.left && s.over && now - s.left >= LINGER) return this.aimAt(s.over.x, s.over.y);
+    if (now - s.rest < 200) return;
+    if (!s.finder) {
+      const { kit, load } = this.walker();
+      s.finder = new WayFinder(this.sim, kit, s.field.from, s.legs, load);
+    }
+    if (!s.finder.to) s.finder.aim(s.aim!.to, s.aim!.path!);
+    if (s.finder.busy && s.finder.grow(7)) this.measure();
   }
   /** Grows the search a little and refreshes the preview. Called every frame. */
   tickRoute() {
     const s = this.stroke;
     if (!s) return;
     const goal = s.aim && s.aim.state === 'wait' ? s.aim.to : null;
+    if (!goal && s.aim) this.seekWays();
+    if (this.stroke !== s) return;
     if (!s.field.done) {
       const t0 = performance.now();
       while (!s.field.done && performance.now() - t0 < 7 && !(goal && s.field.state(goal) === 'ok')) s.field.grow(1200);
@@ -1104,6 +1184,11 @@ class Game {
       return;
     }
     const to = this.target(x, y);
+    if (this.ways().length > 1) {
+      const hit = this.wayAt(x, y);
+      if (hit >= 0) return this.takeWay(hit);
+      if (to.node === s.aim!.to.node && Math.hypot(to.x - s.aim!.to.x, to.y - s.aim!.to.y) < 1) return this.takeWay(s.pick);
+    }
     const leg = s.field.path(to, true);
     if (!leg && this.tool === 'rail') return this.say('Too steep for track all the way round that point. Trains need gentle ground', 'bad');
     if (!leg) return this.say(`A ${ROBOTS[this.routeType()].name} has no way through to there. ${this.routeType() === 'wheeled' ? 'Try a legged robot, or another point' : 'Try another point'}`, 'bad');
@@ -1112,6 +1197,7 @@ class Game {
     s.aim = null;
     if (this.ends(to)) return this.finishLane();
     s.field = this.field(to);
+    s.finder = null;
     sfx('pick');
     this.measure();
     this.poke();
@@ -1125,6 +1211,7 @@ class Game {
       s.legs.pop();
       s.aim = null;
       s.field = this.field(s.ways[s.ways.length - 1] ?? s.from);
+      s.finder = null;
     }
     this.measure();
     this.poke();
@@ -1152,7 +1239,7 @@ class Game {
   /** Works out what the line so far, with the stretch under the cursor, costs the robot. */
   measure() {
     const s = this.stroke;
-    const raw = s ? [...s.legs, ...(s.aim?.path ? [s.aim.path] : [])].flat() : [];
+    const raw = this.ways()[s?.pick ?? 0]?.line ?? (s ? [...s.legs, ...(s.aim?.path ? [s.aim.path] : [])].flat() : []);
     this.railInfo = null;
     if (raw.length < 2) {
       this.strokeInfo = null;
@@ -1163,13 +1250,16 @@ class Game {
       this.railInfo = planRail(this.sim, line);
       return this.poke();
     }
-    const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
-    const kit = r ?? { type: this.laneType, spare: false, cover: false };
-    const load = this.draft && r ? kgOf(this.items()) / payload(r) : 0.5;
+    const { r, kit, load } = this.walker();
     this.measureLoss();
     const end = line.pts.length / 2 - 1;
     this.strokeInfo = { survey: surveyLine(this.sim, kit, line, load), access: laneAccess(this.sim, line), type: kit.type, load, section: sectionOf(this.sim, kit, [{ ...line, a: 0, b: end }], load, r?.battery ?? batteryCap(kit)) };
     this.poke();
+  }
+  /** Who the open lane is judged for, and how full. */
+  walker() {
+    const r = this.draft?.robot ? this.sim.robot(this.draft.robot) : null;
+    return { r, kit: r ?? { type: this.laneType, spare: false, cover: false }, load: this.draft && r ? kgOf(this.items()) / payload(r) : 0.5 };
   }
   /** Kilometres of road a change to a lane would leave behind. */
   leaves = 0;
@@ -1192,7 +1282,7 @@ class Game {
     const cell = this.sim.geo(l).cell;
     for (let i = a; i < b; i++) if (this.sim.road[cell[i]] > 0) this.leaves += l.step / 10;
   }
-  private finishLane() {
+  private finishLane(ready?: Pt[]) {
     const s = this.stroke!;
     const sim = this.sim;
     const end = s.ways[s.ways.length - 1];
@@ -1205,7 +1295,7 @@ class Game {
       sfx('lane');
       return this.say('Line marked out. Haul the materials to the depot at each end and the crews lay track outward', 'good');
     }
-    const line = smoothRoute(sim, s.legs.flat(), this.cost());
+    const line = ready ?? smoothRoute(sim, s.legs.flat(), this.cost());
     this.leaves = 0;
     if (this.tool === 'edit') {
       const l = sim.lane(this.editLane!)!;

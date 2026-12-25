@@ -402,7 +402,7 @@ function Menu() {
 }
 
 const HELP: [string, string][] = [
-  ['Lanes', 'Click a start, any waypoints, then where to finish. The route between them suits the robot you picked. Lines packed together are steep ground.'],
+  ['Lanes', 'Click a start, any waypoints, then where to finish. The route between them suits the robot you picked. Rest the pointer on the end to see other ways, where there are any worth taking. Lines packed together are steep ground.'],
   ['Standing orders', 'Once a settlement joins, put robots in a group and give the group standing orders. It hauls whatever the two ends need from each other.'],
   ['Trust', 'Deliver what a place asks for and it comes to trust you. With enough trust it joins the chiral network, and you can collect goods there.'],
   ['Shortages', 'The figures along the top are days in stock. Click one to see who makes it, who runs out first, and what would help. When too little is made, expand a place that makes it.'],

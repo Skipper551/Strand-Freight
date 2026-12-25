@@ -25,6 +25,17 @@ export function robotCost(sim: Sim, type: RobotType, load = 0.6, keep = 0.9): St
   };
 }
 
+/** For a load that should arrive in one piece: battery and the risk of a fall weigh far more than time. */
+export function gentleCost(sim: Sim, type: RobotType, load = 0.6): StepCost {
+  const max = ROBOTS[type].maxSteep * 0.9;
+  return (cell, grade, d) => {
+    const c = cellInfo(sim, cell, grade, false);
+    if (steepness(c) > max) return Infinity;
+    const st = stepCost(type, c, load, 95);
+    return st.v > 0 ? d * (0.35 / st.v + st.drain * 1.1 + st.fall * 2600 + sim.muleAt(cell) * 260) : Infinity;
+  };
+}
+
 /**
  * Cheapest way from one point to everywhere, spreading outward. It can be grown a little each frame,
  * so a preview under the cursor is there at once and costs nothing to move.

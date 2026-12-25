@@ -14,6 +14,7 @@ export function coach(): { text: string; tone?: 'goal'; go?: string } | null {
   if (g.tool === 'draw') {
     const d = g.draft;
     if (!g.stroke) return { text: 'Click a place or lane to start from' };
+    if (g.ways().length > 1) return { text: 'Click one of the ways to lay it, or the end for the one that is lit' };
     if (g.finishing()) return { text: 'Click to finish the lane here' };
     if (g.stroke.ways.length) return { text: 'Click more waypoints, or a place or lane to finish. Backspace takes one back' };
     if (d) return { text: `Click ${g.sim.nameOf(d.dst)} and the route finds its own way. Click points before it to steer` };

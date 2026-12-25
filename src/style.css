@@ -433,6 +433,11 @@ h3.first { margin-top: 6px; }
 .calls span { position: absolute; white-space: nowrap; padding: 0 4px; }
 .prof .block { fill: rgba(240, 122, 102, 0.38); }
 .prof .rd { fill: var(--bone); }
+.waypick { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.waypick button { height: 30px; padding: 0 12px; border: 1px solid var(--hair); font-size: var(--t2); color: var(--bone); }
+.waypick button em { margin-left: 8px; font-style: normal; color: var(--dim); }
+.waypick button.on { border-color: var(--ice); background: rgba(168, 210, 227, .1); }
+.waypick span { margin-left: auto; font-size: var(--t1); color: var(--dim); }
 .tray .figs { border: 0; margin: 2px 0 0; padding: 0; }
 .tray .figs b { font-size: var(--t4); line-height: 28px; }
 .reasons { color: var(--dim); font-size: var(--t1); line-height: 18px; margin-top: 4px; }

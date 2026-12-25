@@ -8,10 +8,14 @@ import { laid, SECTION, TRAIN_KG } from '../sim/rail';
 import { batteryCap } from '../sim/robotTypes';
 import { H, N, W } from '../sim/terrain';
 import { defOf } from '../sim/places';
+import { wayName, type Way } from '../sim/ways';
 import { btAt, campReach, GH, GRID, GW, rainGrid } from '../sim/wild';
 import type { Lane, Leg, Order, Place, RailLine, Robot, Struct } from '../sim/types';
+import { pct } from '../sim/explain';
+import { dur } from '../ui/bits';
 import { GOOD_PATHS } from '../ui/icons';
 import { TerrainGL } from './terrainGL';
+import { glow, housesOf, layOut, litOf, nightAt, type Town } from './towns';
 
 /** Gold is the network and its cargo, ice is what has been chosen or is on its way, coral is trouble. */
 export const C = {
@@ -185,8 +189,9 @@ export class View {
     this.powerFade = Math.abs(pf - (showPower ? 1 : 0)) < 0.01 ? (showPower ? 1 : 0) : pf;
     const intro = g.introAt ? Math.min(1, (now - g.introAt) / 2600) : 1;
     // The land is only drawn whole when the view moves. Otherwise it is renewed a strip at a time for its slow motion.
+    this.night = g.screen === 'play' ? nightAt(sim.min + g.forecast * 60) : 0;
     const cam = `${g.cam.x.toFixed(3)},${g.cam.y.toFixed(3)},${g.cam.z.toFixed(4)}`;
-    this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro, this.dpr, cam !== this.lastCam || intro < 1, now, this.raining());
+    this.gl.draw(g.cam.x, g.cam.y, g.cam.z * this.dpr, this.time, intro, this.dpr, cam !== this.lastCam || intro < 1, now, this.raining(), this.night, this.lamps());
     this.lastCam = cam;
     const x = this.x;
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -200,6 +205,7 @@ export class View {
     if (!good) this.wild();
     if (g.lens === 'rain' || g.forecast) this.fronts();
     if (this.powerFade > 0) this.power();
+    this.towns();
     for (const l of sim.s.rails) this.rail(l);
     this.roads();
     for (const s of sim.s.structs) if (s.pts) this.works(s);
@@ -212,6 +218,7 @@ export class View {
     for (const s of sim.s.structs) if ((!s.pts && s.kind !== 'rail') || s.state !== 'done' || (s.kind === 'bridge' && s.cond <= 10)) this.struct(s);
     this.arrange();
     for (const p of sim.s.places) this.place(p);
+    this.beacons();
     this.trains(alpha);
     this.robots(alpha);
     for (const p of sim.s.places) this.names(p);
@@ -220,6 +227,102 @@ export class View {
     x.globalAlpha = 1;
     this.waves();
     this.rise();
+  }
+
+  private night = 0;
+  private laidOut = new Map<string, Town>();
+  private laidFor: unknown = null;
+  private town(p: Place) {
+    const sim = game.sim;
+    if (this.laidFor !== sim) (this.laidFor = sim), this.laidOut.clear();
+    let t = this.laidOut.get(p.id);
+    if (!t) this.laidOut.set(p.id, (t = layOut(p, sim.terrain, sim.s.seed)));
+    return t;
+  }
+  private lampBuf = new Float32Array(64);
+  /** Towns whose lights reach the land around them, for the picture of the land. */
+  private lamps() {
+    const b = this.lampBuf.fill(0);
+    if (!this.night) return b;
+    let i = 0;
+    for (const p of game.sim.s.places) {
+      if (!p.joined || i >= 64) continue;
+      const wide = p.dc ? 2.4 : 2.2 + Math.sqrt(housesOf(p)) * 0.72;
+      b.set([p.x, p.y, Math.max(wide, 30 / game.cam.z), p.dc ? 0.5 : 0.25 + 0.7 * litOf(p)], i);
+      i += 4;
+    }
+    return b;
+  }
+  /** Houses around every place: more as it grows, lit at night where people have what they need. */
+  private towns() {
+    const x = this.x;
+    const z = game.cam.z;
+    if (z < 2) return;
+    const far = Math.min(1, (z - 2) / 1.5);
+    for (const p of game.sim.s.places) {
+      const [px, py] = [this.sx(p.x), this.sy(p.y)];
+      const reach = 12 * z;
+      if (p.dc || px < -reach || py < -reach || px > this.w + reach || py > this.h + reach) continue;
+      const t = this.town(p);
+      const n = housesOf(p);
+      const lit = litOf(p);
+      const [walls, on] = [new Path2D(), new Path2D()];
+      for (let i = 0; i < Math.min(n, t.houses.length); i++) {
+        const q = t.houses[i];
+        // The newest one is still going up.
+        const k = Math.min(1, n - i);
+        const [w, h] = [Math.max(1.3, q.w * z * k), Math.max(1.3, q.h * z * k)];
+        const [hx, hy] = [this.sx(q.x), this.sy(q.y)];
+        const box = (path: Path2D, bw: number, bh: number, dx = 0) => {
+          const [ax, ay, bx, by] = [(t.cos * bw) / 2, (t.sin * bw) / 2, (-t.sin * bh) / 2, (t.cos * bh) / 2];
+          const [cx, cy] = [hx + t.cos * dx, hy + t.sin * dx];
+          path.moveTo(cx - ax - bx, cy - ay - by);
+          path.lineTo(cx + ax - bx, cy + ay - by);
+          path.lineTo(cx + ax + bx, cy + ay + by);
+          path.lineTo(cx - ax + bx, cy - ay + by);
+          path.closePath();
+        };
+        box(walls, w, h);
+        if (this.night && q.luck < lit) z > 7 ? (box(on, w * 0.26, h * 0.34, -w * 0.2), q.luck < lit * 0.6 && box(on, w * 0.26, h * 0.34, w * 0.2)) : box(on, Math.max(1.2, w * 0.6), Math.max(1.2, h * 0.6));
+      }
+      x.fillStyle = `rgba(20,26,29,${0.72 * far})`;
+      x.fill(walls);
+      if (z > 4) {
+        x.strokeStyle = C.hair + `${(p.joined ? 0.5 : 0.24) * far * (1 - 0.55 * this.night)})`;
+        x.lineWidth = 1;
+        x.stroke(walls);
+      }
+      if (!this.night) continue;
+      x.fillStyle = `rgba(255,212,142,${0.95 * this.night * far})`;
+      x.fill(on);
+    }
+  }
+  private warm: HTMLCanvasElement | null = null;
+  private beam: HTMLCanvasElement | null = null;
+  private halo(px: number, py: number, r: number, a: number) {
+    const x = this.x;
+    x.globalAlpha = a * this.night;
+    x.drawImage((this.warm ??= glow('255,205,130')), px - r, py - r, 2 * r, 2 * r);
+    x.globalAlpha = 1;
+  }
+  /** The light a robot or a train throws ahead of itself. */
+  private lamp(px: number, py: number, heading: number, r: number) {
+    const x = this.x;
+    x.save();
+    x.translate(px, py);
+    x.rotate(heading);
+    x.globalAlpha *= 0.75 * this.night;
+    x.drawImage((this.beam ??= glow('255,232,190', true)), -r, -r, 2 * r, 2 * r);
+    x.restore();
+  }
+  /** Small lights at what has been built along the lanes. */
+  private beacons() {
+    if (!this.night) return;
+    for (const s of game.sim.s.structs) {
+      if ((s.kind !== 'generator' && s.kind !== 'shelter') || s.state !== 'done' || s.cond <= 10) continue;
+      const [px, py] = [this.sx(s.x), this.sy(s.y)];
+      if (px > -40 && py > -40 && px < this.w + 40 && py < this.h + 40) this.halo(px, py, Math.min(34, 7 + game.cam.z * 2), 0.5);
+    }
   }
 
   private ripples: { x: number; y: number; t: number; all: boolean }[] = [];
@@ -807,6 +910,10 @@ export class View {
       const head = t.s - back;
       const w = Math.max(2.6, Math.min(7, z * 0.3));
       const full = kgOf(t.cargo) / TRAIN_KG;
+      if (this.night && t.state === 'run') {
+        const [lx, ly, la] = at(head);
+        this.lamp(lx, ly, la + (t.dir < 0 ? Math.PI : 0), Math.min(70, 12 + z * 4));
+      }
       for (let c = cars - 1; c >= 0; c--) {
         const [px, py, a] = at(head - t.dir * c * gap);
         if (px < -40 || py < -40 || px > this.w + 40 || py > this.h + 40) continue;
@@ -1284,6 +1391,7 @@ export class View {
       const px = this.sx(wx);
       const py = this.sy(wy);
       if (px < -20 || py < -20 || px > this.w + 20 || py > this.h + 20) continue;
+      if (this.night && !r.at && r.state !== 'stranded') z < 6 ? this.halo(px, py, 8, 0.6) : this.lamp(px, py, r.heading, Math.min(46, z * 3));
       this.robot(r, px, py, sel, z);
       x.globalAlpha = 1;
     }
@@ -1448,8 +1556,22 @@ export class View {
       line(p, 2.6, '#ffe3b3');
     }
     const aim = s.aim;
+    const ways = game.ways();
+    game.wayTags = [];
+    if (ways.length > 1) {
+      ways.forEach((w, i) => {
+        if (i === s.pick) return;
+        const p = soft(soft(w.path));
+        line(p, 5, 'rgba(9,12,15,.5)');
+        line(p, 1.7, 'rgba(230,234,232,.62)');
+      });
+      const p = soft(soft(ways[s.pick].path));
+      line(p, 9, C.coolDim + '.16)');
+      line(p, 2.6, '#fff');
+    }
     const last = s.ways[s.ways.length - 1] ?? s.from;
-    if (aim?.path) {
+    if (ways.length > 1) this.wayNames(ways, s.pick);
+    else if (aim?.path) {
       const p = soft(soft(aim.path));
       line(p, 9, 'rgba(255,241,216,.09)');
       x.setLineDash(game.finishing() ? [] : [7, 6]);
@@ -1471,6 +1593,51 @@ export class View {
       x.lineWidth = 2;
       x.stroke();
     }
+  }
+
+  /** A name and what it costs beside each way, where it is furthest from the others and in plain view. */
+  private wayNames(ways: Way[], pick: number) {
+    const x = this.x;
+    const tray = document.querySelector('.tray')?.getBoundingClientRect();
+    const [x0, y0, x1, y1] = [78, 60, this.w - 20, (tray && tray.height ? tray.top : this.h) - 12];
+    const set: { x: number; y: number; w: number; h: number; i: number }[] = [];
+    ways.forEach((w, i) => {
+      const far = w.survey.battery > batteryCap(game.walker().kit);
+      const say = `${w.km.toFixed(1)} km, ${dur(w.survey.t)}, ${pct(w.survey.fall)} falls${far ? ', needs a charger' : ''}`;
+      x.font = `400 13px ${FONT}`;
+      const wide = Math.max(x.measureText(say).width, 78) + 22;
+      const high = 42;
+      let best = null as { x: number; y: number; v: number } | null;
+      w.path.forEach((p, k) => {
+        const [px, py] = [this.sx(p.x), this.sy(p.y)];
+        if (px < x0 || py < y0 || px > x1 || py > y1) return;
+        for (const [ax, ay] of [[px + 14, py - high / 2], [px - 14 - wide, py - high / 2], [px - wide / 2, py - high - 12], [px - wide / 2, py + 12]]) {
+          if (ax < x0 || ay < y0 || ax + wide > x1 || ay + high > y1) continue;
+          if (set.some((o) => ax < o.x + o.w + 6 && ax + wide + 6 > o.x && ay < o.y + o.h + 6 && ay + high + 6 > o.y)) continue;
+          const v = Math.min(w.apart[k] ?? 0, 30) - Math.abs(k / w.path.length - 0.5) * 6;
+          if (!best || v > best.v) best = { x: ax, y: ay, v };
+        }
+      });
+      if (!best) return;
+      set.push({ x: best.x, y: best.y, w: wide, h: high, i });
+      const on = i === pick;
+      x.fillStyle = on ? 'rgba(20,32,38,.95)' : 'rgba(10,14,16,.86)';
+      x.fillRect(best.x, best.y, wide, high);
+      x.strokeStyle = on ? C.cool : C.hair + '.3)';
+      x.lineWidth = 1;
+      x.strokeRect(best.x + 0.5, best.y + 0.5, wide - 1, high - 1);
+      x.textAlign = 'left';
+      x.font = `500 13px ${FONT}`;
+      x.fillStyle = on ? '#fff' : C.text;
+      x.fillText(wayName(w.kind), best.x + 11, best.y + 17);
+      x.font = `400 13px ${FONT}`;
+      x.fillStyle = C.dim;
+      x.fillText(say, best.x + 11, best.y + 33);
+    });
+    game.wayTags = set.map((t) => {
+      const a = this.toMap(t.x, t.y);
+      return { x: a.x, y: a.y, w: t.w / game.cam.z, h: t.h / game.cam.z, i: t.i };
+    });
   }
 
   mouse = { x: -99, y: -99 };
