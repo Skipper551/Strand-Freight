@@ -1601,6 +1601,7 @@ export class View {
     const tray = document.querySelector('.tray')?.getBoundingClientRect();
     const [x0, y0, x1, y1] = [78, 60, this.w - 20, (tray && tray.height ? tray.top : this.h) - 12];
     const set: { x: number; y: number; w: number; h: number; i: number }[] = [];
+    const ends = [ways[0].path[0], ways[0].path[ways[0].path.length - 1]].map((p) => [this.sx(p.x), this.sy(p.y)]);
     ways.forEach((w, i) => {
       const far = w.survey.battery > batteryCap(game.walker().kit);
       const say = `${w.km.toFixed(1)} km, ${dur(w.survey.t)}, ${pct(w.survey.fall)} falls${far ? ', needs a charger' : ''}`;
@@ -1614,6 +1615,8 @@ export class View {
         for (const [ax, ay] of [[px + 14, py - high / 2], [px - 14 - wide, py - high / 2], [px - wide / 2, py - high - 12], [px - wide / 2, py + 12]]) {
           if (ax < x0 || ay < y0 || ax + wide > x1 || ay + high > y1) continue;
           if (set.some((o) => ax < o.x + o.w + 6 && ax + wide + 6 > o.x && ay < o.y + o.h + 6 && ay + high + 6 > o.y)) continue;
+          // Both places, and what hangs above them, stay free. The panel names every way too, so a label can be left out.
+          if (ends.some(([ex, ey]) => ax < ex + 40 && ax + wide > ex - 40 && ay < ey + 34 && ay + high > ey - 46)) continue;
           const v = Math.min(w.apart[k] ?? 0, 30) - Math.abs(k / w.path.length - 0.5) * 6;
           if (!best || v > best.v) best = { x: ax, y: ay, v };
         }
