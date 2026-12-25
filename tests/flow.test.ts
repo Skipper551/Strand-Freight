@@ -56,3 +56,21 @@ describe('a route from the side', () => {
     expect(s.bands.some((q) => q.kind === 'block')).toBe(laneTrouble(sim, l)?.kind === 'block');
   });
 });
+
+it('a hub that never has enough still shares with a place behind it, by how much each uses', () => {
+  const sim = newGame(1);
+  const [a, b] = ['harrow', 'tallow'].map((k) => sim.s.places.find((p) => p.key === k)!);
+  b.joined = true;
+  a.size = 5;
+  a.stock.medicine = 70;
+  b.stock.medicine = 0;
+  expect(sim.spare(a.id, 'medicine')).toBe(0);
+  const q = sim.give(a.id, b.id, 'medicine');
+  expect(q).toBeGreaterThanOrEqual(1);
+  expect(q).toBeLessThan(45);
+  // Once both have as many days left as each other, nothing moves either way.
+  a.stock.medicine -= q;
+  b.stock.medicine = q;
+  expect(sim.give(a.id, b.id, 'medicine')).toBeLessThanOrEqual(1);
+  expect(sim.give(b.id, a.id, 'medicine')).toBeLessThanOrEqual(1);
+});

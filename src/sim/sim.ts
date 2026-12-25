@@ -293,10 +293,14 @@ export class Sim {
    * to where they run out sooner, so two places never send the same crates back and forth.
    */
   give(from: string, to: string, g: GoodId): number {
-    const spare = this.spare(from, g);
     const a = this.place(from);
     const b = this.place(to);
-    if (!spare || !a || !b) return spare;
+    if (!a || !b) return this.spare(from, g);
+    // Between two that only use it, nobody keeps a reserve: the one with less for its size gets some, however little
+    // there is. Otherwise a hub that never has enough would let everyone behind it go without.
+    const both = !a.dc && !b.dc && a.joined && b.joined && !!defOf(b.key).uses[g] && !!defOf(a.key).uses[g] && makesOf(a, g) <= (defOf(a.key).uses[g] ?? 0) * useMul(a, g);
+    const spare = both ? Math.max(0, Math.floor((a.stock[g] ?? 0) - planLack(a, g) - this.held(from, g))) : this.spare(from, g);
+    if (!spare) return spare;
     if (b.dc && worksNeed(b, g) > 0) return spare;
     // A centre stands in for the places behind it.
     const use = (p: Place) => (p.dc ? through(this, p, g, p === a ? to : from) : (defOf(p.key).uses[g] ?? 0) * bulk(p) * useMul(p, g));

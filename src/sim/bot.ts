@@ -1,7 +1,7 @@
 import { extend, limits, placeCentre } from './centre';
 import { amount, GOODS, type GoodId } from './goods';
 import { flows, verdict } from './flow';
-import { accept, ASKS, cannotExpand, expand, EXPANSIONS, expansionCost, gainOf, hardest, planName, planShare, promised, type AskKind } from './growth';
+import { accept, ASKS, cannotExpand, expand, EXPANSIONS, expansionCost, gainOf, hardest, makesOf, planName, planShare, promised, type AskKind } from './growth';
 import { defOf } from './places';
 import { isFree } from './robots';
 import { reaches } from './crew';
@@ -294,9 +294,17 @@ export class Builder {
     const { sim, me } = this;
     const s = sim.s;
     // A site that BTs keep a crew from, or that nobody has finished in three days, does not hold everything else up.
-    if (s.structs.some((q) => q.state !== 'done' && !q.halted && sim.min - q.born < 4320) || s.places.some((p) => me.linked.includes(p.id) && !p.joined)) return false;
-    const next = s.places.filter((p) => !me.linked.includes(p.id)).sort((a, b) => this.near(a).d - this.near(b).d)[0];
+    if (s.structs.some((q) => q.state !== 'done' && !q.halted && sim.min - q.born < 4320)) return false;
+    // One at a time, or two while many robots have nothing to do.
+    const open = s.places.filter((p) => me.linked.includes(p.id) && !p.joined).length;
+    if (open > (s.robots.filter(isFree).length >= 6 ? 1 : 0)) return false;
+    // Whoever makes something that nobody on the network does is worth a longer way.
+    const lacking = flows(sim).filter((f) => f.used > 0 && !f.made).map((f) => f.good);
+    const only = (p: Place) => lacking.filter((g) => makesOf(p, g) > 0);
+    const far = (p: Place) => this.near(p).d * (only(p).length ? 0.6 : 1);
+    const next = s.places.filter((p) => !me.linked.includes(p.id)).sort((a, b) => far(a) - far(b))[0];
     if (!next) return false;
+    const why = only(next).length ? `Nobody on the network makes ${names(only(next).map((g) => GOODS[g].name.toLowerCase()))}, and it does` : 'It is the closest place still on its own';
     const from = this.near(next).p;
     const l = drawLane(sim, from, next);
     me.linked.push(next.id);
@@ -306,7 +314,7 @@ export class Builder {
     }
     powerLane(sim, l, 42);
     const n = s.structs.filter((q) => q.state !== 'done').length;
-    this.say(`Led ${aKm(l.pts.length / 20)} lane to ${next.name}`, n ? `It is the closest place still on its own. ${n} generator${n > 1 ? 's' : ''} beside the lane will keep robots charged` : 'It is the closest place still on its own', next);
+    this.say(`Led ${aKm(l.pts.length / 20)} lane to ${next.name}`, n ? `${why}. ${n} generator${n > 1 ? 's' : ''} beside the lane will keep robots charged` : why, next);
     return true;
   }
 

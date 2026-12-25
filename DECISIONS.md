@@ -179,6 +179,12 @@ its list, most important first.
 86. **The first load ever delivered is a moment,** with how many more like it until the place joins. Before a place joins,
     its lights come on one by one as it comes to trust you.
 
+87. **A hub that never has enough shares anyway.** Between two places that both only use a good, the one with fewer days
+    left gets some, however little there is. A place used to refuse below half a day's worth, so Tallow Farm, which gets
+    its medicine through Harrow, had none for weeks in every game while 1,455 crates lay spare elsewhere.
+88. **The bot goes for two places at once when six robots or more are free,** and will go further for the only maker of a
+    good. All places now join by day 11 to 14 instead of 12 to 21.
+
 Measured with the bot over 24 to 28 days, seeds 1, 3 and 7: all places join between day 12 and 21, 0 to 4 of 140 robots
 stand idle, and 7 or 8 promises are kept with 0 or 1 missed. Left alone from day 16, one town is below 80% supplied two
 days later. A mixed fleet delivers 57 to 96% more on day 24 than a fleet of any single type.
